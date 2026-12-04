@@ -109,7 +109,12 @@ export class FinancialControlController {
   static async listCorrections(req: Request, res: Response, next: NextFunction) {
     try {
       const query = listCorrectionsQuerySchema.parse(req.query);
-      const data = await CorrectionService.list(req.orgContext!.orgId, query);
+      const data = await CorrectionService.list(
+        req.orgContext!.orgId,
+        query,
+        req.authUser!.id,
+        req.orgContext!.role
+      );
       return sendSuccess(res, data, 'Correction requests retrieved');
     } catch (err) {
       return next(err);

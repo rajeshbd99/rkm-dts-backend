@@ -1,5 +1,6 @@
 import mongoose, { Types } from 'mongoose';
 import { z } from 'zod';
+import { OrgRole } from '../constants/roles';
 import {
   ConflictError,
   ForbiddenError,
@@ -141,6 +142,10 @@ export class CorrectionService {
     const threshold =
       org.approvalThresholds?.highValueCorrectionPaisa ?? 5000000;
     const requiresSecondApproval = amountDeltaPaisa > threshold;
+    const resolutionAction =
+      amountDeltaPaisa > 0 && input.entityType === CorrectionEntityType.PAYMENT
+        ? 'REVERSAL_AND_REENTRY_REQUIRED'
+        : 'METADATA_UPDATE';
 
     const session = await mongoose.startSession();
     try {
@@ -156,6 +161,7 @@ export class CorrectionService {
               requestedChanges: input.requestedChanges,
               amountDeltaPaisa,
               requiresSecondApproval,
+              resolutionAction,
               reason: input.reason,
               status: CorrectionStatus.PENDING,
               requestedBy: new Types.ObjectId(actorUid),
@@ -240,9 +246,34 @@ export class CorrectionService {
       throw new ValidationError('Invalid correction request ID');
     }
 
+    const requestHash = computeRequestHash({
+      operation: 'CORRECTION_APPROVE',
+      orgId: orgId.toString(),
+      requestId,
+      reason: input.reason,
+    });
+
+    const existing = await IdempotencyRecordModel.findOne({
+      orgId,
+      scope: 'correction:approve',
+      idempotencyKey: input.idempotencyKey,
+    })
+      .lean()
+      .exec();
+
+    if (existing) {
+      if (existing.requestHash !== requestHash) {
+        throw new ConflictError(
+          'Idempotency key already used with a different approval payload',
+          'IDEMPOTENCY_CONFLICT'
+        );
+      }
+      return { ...existing.responseBody, idempotentReplay: true };
+    }
+
     const session = await mongoose.startSession();
     try {
-      let updated: unknown = null;
+      let updated: Record<string, unknown> | null = null;
       await session.withTransaction(
         async () => {
           const reqDoc = await CorrectionRequestModel.findOne({
@@ -290,7 +321,19 @@ export class CorrectionService {
               afterSnapshot: { status: reqDoc.status },
             });
 
-            updated = reqDoc.toObject();
+            updated = reqDoc.toObject() as unknown as Record<string, unknown>;
+            await IdempotencyRecordModel.create(
+              [
+                {
+                  orgId,
+                  scope: 'correction:approve',
+                  idempotencyKey: input.idempotencyKey,
+                  requestHash,
+                  responseBody: updated,
+                },
+              ],
+              { session }
+            );
             return;
           }
 
@@ -315,7 +358,7 @@ export class CorrectionService {
           reqDoc.status = CorrectionStatus.APPROVED;
           await reqDoc.save({ session });
 
-          // Apply safe non-destructive metadata updates if present
+          // Apply safe non-destructive metadata updates if present (never mutate payment/receipt amounts)
           const changes = reqDoc.requestedChanges;
           if (reqDoc.entityType === CorrectionEntityType.PAYMENT) {
             const setFields: Record<string, unknown> = {};
@@ -343,10 +386,25 @@ export class CorrectionService {
             correlationId,
             session,
             beforeSnapshot: { status: beforeStatus },
-            afterSnapshot: { status: reqDoc.status },
+            afterSnapshot: {
+              status: reqDoc.status,
+              resolutionAction: reqDoc.resolutionAction,
+            },
           });
 
-          updated = reqDoc.toObject();
+          updated = reqDoc.toObject() as unknown as Record<string, unknown>;
+          await IdempotencyRecordModel.create(
+            [
+              {
+                orgId,
+                scope: 'correction:approve',
+                idempotencyKey: input.idempotencyKey,
+                requestHash,
+                responseBody: updated,
+              },
+            ],
+            { session }
+          );
         },
         {
           readConcern: { level: 'snapshot' },
@@ -354,7 +412,28 @@ export class CorrectionService {
         }
       );
 
-      return updated;
+      return updated!;
+    } catch (err: unknown) {
+      const mongoErr = err as { code?: number };
+      if (mongoErr.code === 11000) {
+        const raced = await IdempotencyRecordModel.findOne({
+          orgId,
+          scope: 'correction:approve',
+          idempotencyKey: input.idempotencyKey,
+        })
+          .lean()
+          .exec();
+        if (raced) {
+          if (raced.requestHash !== requestHash) {
+            throw new ConflictError(
+              'Idempotency key already used with a different approval payload',
+              'IDEMPOTENCY_CONFLICT'
+            );
+          }
+          return { ...raced.responseBody, idempotentReplay: true };
+        }
+      }
+      throw err;
     } finally {
       await session.endSession();
     }
@@ -372,9 +451,34 @@ export class CorrectionService {
       throw new ValidationError('Invalid correction request ID');
     }
 
+    const requestHash = computeRequestHash({
+      operation: 'CORRECTION_REJECT',
+      orgId: orgId.toString(),
+      requestId,
+      reason: input.reason,
+    });
+
+    const existing = await IdempotencyRecordModel.findOne({
+      orgId,
+      scope: 'correction:reject',
+      idempotencyKey: input.idempotencyKey,
+    })
+      .lean()
+      .exec();
+
+    if (existing) {
+      if (existing.requestHash !== requestHash) {
+        throw new ConflictError(
+          'Idempotency key already used with a different rejection payload',
+          'IDEMPOTENCY_CONFLICT'
+        );
+      }
+      return { ...existing.responseBody, idempotentReplay: true };
+    }
+
     const session = await mongoose.startSession();
     try {
-      let updated: unknown = null;
+      let updated: Record<string, unknown> | null = null;
       await session.withTransaction(
         async () => {
           const reqDoc = await CorrectionRequestModel.findOne({
@@ -415,7 +519,19 @@ export class CorrectionService {
             afterSnapshot: { status: CorrectionStatus.REJECTED },
           });
 
-          updated = reqDoc.toObject();
+          updated = reqDoc.toObject() as unknown as Record<string, unknown>;
+          await IdempotencyRecordModel.create(
+            [
+              {
+                orgId,
+                scope: 'correction:reject',
+                idempotencyKey: input.idempotencyKey,
+                requestHash,
+                responseBody: updated,
+              },
+            ],
+            { session }
+          );
         },
         {
           readConcern: { level: 'snapshot' },
@@ -423,14 +539,43 @@ export class CorrectionService {
         }
       );
 
-      return updated;
+      return updated!;
+    } catch (err: unknown) {
+      const mongoErr = err as { code?: number };
+      if (mongoErr.code === 11000) {
+        const raced = await IdempotencyRecordModel.findOne({
+          orgId,
+          scope: 'correction:reject',
+          idempotencyKey: input.idempotencyKey,
+        })
+          .lean()
+          .exec();
+        if (raced) {
+          if (raced.requestHash !== requestHash) {
+            throw new ConflictError(
+              'Idempotency key already used with a different rejection payload',
+              'IDEMPOTENCY_CONFLICT'
+            );
+          }
+          return { ...raced.responseBody, idempotentReplay: true };
+        }
+      }
+      throw err;
     } finally {
       await session.endSession();
     }
   }
 
-  static async list(orgId: Types.ObjectId, query: ListCorrectionsQuery) {
+  static async list(
+    orgId: Types.ObjectId,
+    query: ListCorrectionsQuery,
+    actorUid: string,
+    actorRole: string
+  ) {
     const filter: Record<string, unknown> = { orgId };
+    if (actorRole === OrgRole.MODERATOR) {
+      filter.requestedBy = new Types.ObjectId(actorUid);
+    }
     if (query.status) filter.status = query.status;
     if (query.entityType) filter.entityType = query.entityType;
 

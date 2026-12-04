@@ -21,6 +21,7 @@ export interface ICorrectionRequest extends Document {
   requestedChanges: Record<string, unknown>;
   amountDeltaPaisa: number;
   requiresSecondApproval: boolean;
+  resolutionAction?: string;
   reason: string;
   status: CorrectionStatus;
   requestedBy: Types.ObjectId;
@@ -71,6 +72,11 @@ const correctionRequestSchema = new Schema<ICorrectionRequest>(
       type: Boolean,
       default: false,
       required: true,
+    },
+    resolutionAction: {
+      type: String,
+      trim: true,
+      maxlength: 120,
     },
     reason: {
       type: String,

@@ -357,6 +357,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
       .set('Authorization', `Bearer ${modToken}`)
       .set('x-organization-id', orgAId)
       .send({
+        idempotencyKey: 'corr-sub-001',
         entityType: 'PAYMENT',
         entityId: paymentId,
         requestedChanges: { notes: 'Updated reference note' },
@@ -365,6 +366,9 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
       });
     expect(subRes.status).toBe(201);
     expect(subRes.body.data.requiresSecondApproval).toBe(true);
+    expect(subRes.body.data.resolutionAction).toBe(
+      'REVERSAL_AND_REENTRY_REQUIRED'
+    );
     const reqId = subRes.body.data._id as string;
 
     // Moderator cannot approve
@@ -372,7 +376,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
       .post(`/api/v1/financial-controls/corrections/${reqId}/approve`)
       .set('Authorization', `Bearer ${modToken}`)
       .set('x-organization-id', orgAId)
-      .send({ reason: 'Self approve' });
+      .send({ idempotencyKey: 'corr-mod-app-1', reason: 'Self approve' });
     expect(modApprove.status).toBe(403);
 
     // First Admin approval -> PENDING_SECOND_APPROVAL
@@ -380,7 +384,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
       .post(`/api/v1/financial-controls/corrections/${reqId}/approve`)
       .set('Authorization', `Bearer ${admin1Token}`)
       .set('x-organization-id', orgAId)
-      .send({ reason: 'First admin verified' });
+      .send({ idempotencyKey: 'corr-app-1', reason: 'First admin verified' });
     expect(firstApp.status).toBe(200);
     expect(firstApp.body.data.status).toBe('PENDING_SECOND_APPROVAL');
 
@@ -389,7 +393,10 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
       .post(`/api/v1/financial-controls/corrections/${reqId}/approve`)
       .set('Authorization', `Bearer ${admin1Token}`)
       .set('x-organization-id', orgAId)
-      .send({ reason: 'Trying same admin' });
+      .send({
+        idempotencyKey: 'corr-app-same',
+        reason: 'Trying same admin',
+      });
     expect(sameAdminSecond.status).toBe(403);
 
     // Second distinct Admin approves -> APPROVED
@@ -397,7 +404,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
       .post(`/api/v1/financial-controls/corrections/${reqId}/approve`)
       .set('Authorization', `Bearer ${admin2Token}`)
       .set('x-organization-id', orgAId)
-      .send({ reason: 'Second admin verified' });
+      .send({ idempotencyKey: 'corr-app-2', reason: 'Second admin verified' });
     expect(secondApp.status).toBe(200);
     expect(secondApp.body.data.status).toBe('APPROVED');
   });
@@ -480,6 +487,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
       .set('Authorization', `Bearer ${admin1Token}`)
       .set('x-organization-id', orgAId)
       .send({
+        idempotencyKey: 'close-jan-001',
         periodStart: '2026-01-01T00:00:00Z',
         periodEnd: '2026-01-31T23:59:59Z',
         reason: 'January 2026 closed',
@@ -507,7 +515,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
       .post(`/api/v1/financial-controls/periods/${lockId}/reopen`)
       .set('Authorization', `Bearer ${adminBToken}`)
       .set('x-organization-id', orgBId)
-      .send({ reason: 'Cross-org attempt' });
+      .send({ idempotencyKey: 'reopen-cross-01', reason: 'Cross-org attempt' });
     expect(crossReopen.status).toBe(404);
 
     // Moderator cannot reopen -> 403
@@ -515,7 +523,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
       .post(`/api/v1/financial-controls/periods/${lockId}/reopen`)
       .set('Authorization', `Bearer ${modToken}`)
       .set('x-organization-id', orgAId)
-      .send({ reason: 'Mod reopen' });
+      .send({ idempotencyKey: 'reopen-mod-01', reason: 'Mod reopen' });
     expect(modReopen.status).toBe(403);
 
     // Admin1 reopens -> OPEN
@@ -523,7 +531,10 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
       .post(`/api/v1/financial-controls/periods/${lockId}/reopen`)
       .set('Authorization', `Bearer ${admin1Token}`)
       .set('x-organization-id', orgAId)
-      .send({ reason: 'Audit adjustment needed' });
+      .send({
+        idempotencyKey: 'reopen-jan-001',
+        reason: 'Audit adjustment needed',
+      });
     expect(reopenRes.status).toBe(200);
     expect(reopenRes.body.data.status).toBe(PeriodLockStatus.OPEN);
 
@@ -777,5 +788,118 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
     expect(closeRes.status).toBe(201);
     // Serializable outcome: either backdated committed before close (201) or was rejected by lock (423)
     expect([201, 423]).toContain(backdatedRes.status);
+  });
+
+  it('7. Sign-off: enforces mandatory idempotencyKey (400), Moderator-only GET /corrections scope, and concurrent monthly/waiver vs period close', async () => {
+    // Missing idempotencyKey -> 400 validation error
+    const missingCloseKey = await request(app)
+      .post('/api/v1/financial-controls/periods/close')
+      .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        periodStart: '2026-04-01T00:00:00Z',
+        periodEnd: '2026-04-30T23:59:59Z',
+        reason: 'Missing key test',
+      });
+    expect(missingCloseKey.status).toBe(400);
+
+    // Setup subscription + Jan/Feb dues
+    await request(app)
+      .post('/api/v1/subscriptions')
+      .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        donorId: donorAId,
+        monthlyAmountBdt: 500,
+        startDate: '2026-01-01T09:00:00+06:00',
+      });
+
+    await DueGenerationService.runForOrganization(new Types.ObjectId(orgAId), {
+      upToMonthKey: '2026-02',
+    });
+
+    const janDue = await MonthlyDueModel.findOne({
+      orgId: orgAId,
+      monthKey: '2026-01',
+    }).lean();
+
+    // Admin1 submits a correction request; Moderator submits another -> Moderator GET /corrections sees ONLY Moderator's own
+    await request(app)
+      .post('/api/v1/financial-controls/corrections')
+      .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'corr-admin-only-1',
+        entityType: 'MONTHLY_DUE',
+        entityId: String(janDue!._id),
+        requestedChanges: { notes: 'Admin internal note' },
+        reason: 'Admin audit note',
+      });
+
+    await request(app)
+      .post('/api/v1/financial-controls/corrections')
+      .set('Authorization', `Bearer ${modToken}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'corr-mod-own-1',
+        entityType: 'MONTHLY_DUE',
+        entityId: String(janDue!._id),
+        requestedChanges: { notes: 'Mod note' },
+        reason: 'Mod correction',
+      });
+
+    const modList = await request(app)
+      .get('/api/v1/financial-controls/corrections')
+      .set('Authorization', `Bearer ${modToken}`)
+      .set('x-organization-id', orgAId);
+    expect(modList.status).toBe(200);
+    expect(modList.body.data.items).toHaveLength(1);
+    expect(modList.body.data.items[0].reason).toBe('Mod correction');
+
+    const adminList = await request(app)
+      .get('/api/v1/financial-controls/corrections')
+      .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-organization-id', orgAId);
+    expect(adminList.status).toBe(200);
+    expect(adminList.body.data.items).toHaveLength(2);
+
+    // Concurrent Waiver + Monthly Payment vs Period Close on Jan 2026
+    const [waiverRace, monthlyRace, closeRace] = await Promise.all([
+      request(app)
+        .post('/api/v1/financial-controls/waivers')
+        .set('Authorization', `Bearer ${admin1Token}`)
+        .set('x-organization-id', orgAId)
+        .send({
+          idempotencyKey: 'race-waiver-jan',
+          monthlyDueId: String(janDue!._id),
+          waivedAmountBdt: 100,
+          reason: 'Concurrent waiver test',
+        }),
+      request(app)
+        .post('/api/v1/monthly-payments')
+        .set('Authorization', `Bearer ${admin1Token}`)
+        .set('x-organization-id', orgAId)
+        .send({
+          idempotencyKey: 'race-monthly-jan',
+          donorId: donorAId,
+          amountBdt: 200,
+          paymentMethod: PaymentMethod.CASH,
+          transactionDate: '2026-01-20T10:00:00Z',
+        }),
+      request(app)
+        .post('/api/v1/financial-controls/periods/close')
+        .set('Authorization', `Bearer ${admin2Token}`)
+        .set('x-organization-id', orgAId)
+        .send({
+          idempotencyKey: 'race-close-jan-2',
+          periodStart: '2026-01-01T00:00:00Z',
+          periodEnd: '2026-01-31T23:59:59Z',
+          reason: 'Concurrent Jan close 2',
+        }),
+    ]);
+
+    expect(closeRace.status).toBe(201);
+    expect([201, 423]).toContain(waiverRace.status);
+    expect([201, 423]).toContain(monthlyRace.status);
   });
 });
