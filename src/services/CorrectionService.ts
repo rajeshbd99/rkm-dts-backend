@@ -11,10 +11,12 @@ import {
   CorrectionRequestModel,
   CorrectionStatus,
 } from '../models/CorrectionRequest.model';
+import { IdempotencyRecordModel } from '../models/IdempotencyRecord.model';
 import { MonthlyDueModel } from '../models/MonthlyDue.model';
 import { OrganizationModel } from '../models/Organization.model';
 import { PaymentModel } from '../models/Payment.model';
 import { SubscriptionModel } from '../models/Subscription.model';
+import { computeRequestHash } from '../utils/idempotency';
 import { bdtToPaisa } from '../utils/money';
 import {
   listCorrectionsQuerySchema,
@@ -38,6 +40,35 @@ export class CorrectionService {
   ) {
     if (!Types.ObjectId.isValid(input.entityId)) {
       throw new ValidationError('Invalid entityId');
+    }
+
+    const requestHash = computeRequestHash({
+      operation: 'CORRECTION_SUBMIT',
+      orgId: orgId.toString(),
+      entityType: input.entityType,
+      entityId: input.entityId,
+      requestedChanges: input.requestedChanges,
+      amountDeltaBdt: input.amountDeltaBdt ?? null,
+      reason: input.reason,
+    });
+
+    if (input.idempotencyKey) {
+      const existing = await IdempotencyRecordModel.findOne({
+        orgId,
+        scope: 'correction:submit',
+        idempotencyKey: input.idempotencyKey,
+      })
+        .lean()
+        .exec();
+      if (existing) {
+        if (existing.requestHash !== requestHash) {
+          throw new ConflictError(
+            'Idempotency key already used with a different correction payload',
+            'IDEMPOTENCY_CONFLICT'
+          );
+        }
+        return { ...existing.responseBody, idempotentReplay: true };
+      }
     }
 
     const org = await OrganizationModel.findById(orgId).lean().exec();
@@ -113,7 +144,7 @@ export class CorrectionService {
 
     const session = await mongoose.startSession();
     try {
-      let created: unknown = null;
+      let created: Record<string, unknown> | null = null;
       await session.withTransaction(async () => {
         const [doc] = await CorrectionRequestModel.create(
           [
@@ -152,10 +183,46 @@ export class CorrectionService {
           },
         });
 
-        created = doc.toObject();
+        created = doc.toObject() as unknown as Record<string, unknown>;
+
+        if (input.idempotencyKey) {
+          await IdempotencyRecordModel.create(
+            [
+              {
+                orgId,
+                scope: 'correction:submit',
+                idempotencyKey: input.idempotencyKey,
+                requestHash,
+                responseBody: created,
+              },
+            ],
+            { session }
+          );
+        }
       });
 
-      return created;
+      return created!;
+    } catch (err: unknown) {
+      const mongoErr = err as { code?: number };
+      if (mongoErr.code === 11000 && input.idempotencyKey) {
+        const raced = await IdempotencyRecordModel.findOne({
+          orgId,
+          scope: 'correction:submit',
+          idempotencyKey: input.idempotencyKey,
+        })
+          .lean()
+          .exec();
+        if (raced) {
+          if (raced.requestHash !== requestHash) {
+            throw new ConflictError(
+              'Idempotency key already used with a different correction payload',
+              'IDEMPOTENCY_CONFLICT'
+            );
+          }
+          return { ...raced.responseBody, idempotentReplay: true };
+        }
+      }
+      throw err;
     } finally {
       await session.endSession();
     }

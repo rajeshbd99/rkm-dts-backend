@@ -19,6 +19,7 @@ export const listWaiversQuerySchema = z.object({
 });
 
 export const submitCorrectionSchema = z.object({
+  idempotencyKey: z.string().trim().min(8).max(128).optional(),
   entityType: z.nativeEnum(CorrectionEntityType),
   entityId: z.string().trim().min(1),
   requestedChanges: z.record(z.unknown()),
@@ -27,6 +28,7 @@ export const submitCorrectionSchema = z.object({
 });
 
 export const reviewCorrectionSchema = z.object({
+  idempotencyKey: z.string().trim().min(8).max(128).optional(),
   reason: z.string().trim().min(3).max(500),
 });
 
@@ -48,11 +50,13 @@ export const listReversalsQuerySchema = z.object({
 });
 
 export const closePeriodSchema = z.object({
+  idempotencyKey: z.string().trim().min(8).max(128).optional(),
   periodStart: z.coerce.date(),
   periodEnd: z.coerce.date(),
   reason: z.string().trim().min(3).max(500),
 });
 
 export const reopenPeriodSchema = z.object({
+  idempotencyKey: z.string().trim().min(8).max(128).optional(),
   reason: z.string().trim().min(3).max(500),
 });

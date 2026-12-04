@@ -60,7 +60,13 @@ export class FinancialControlController {
         req.orgContext!.role,
         res.locals.correlationId as string | undefined
       );
-      return sendSuccess(res, data, 'Correction request submitted', 201);
+      const isReplay = Boolean((data as { idempotentReplay?: boolean }).idempotentReplay);
+      return sendSuccess(
+        res,
+        data,
+        isReplay ? 'Correction request replayed' : 'Correction request submitted',
+        isReplay ? 200 : 201
+      );
     } catch (err) {
       return next(err);
     }
@@ -154,7 +160,13 @@ export class FinancialControlController {
         req.orgContext!.role,
         res.locals.correlationId as string | undefined
       );
-      return sendSuccess(res, data, 'Financial period closed', 201);
+      const isReplay = Boolean((data as { idempotentReplay?: boolean }).idempotentReplay);
+      return sendSuccess(
+        res,
+        data,
+        isReplay ? 'Financial period close replayed' : 'Financial period closed',
+        isReplay ? 200 : 201
+      );
     } catch (err) {
       return next(err);
     }

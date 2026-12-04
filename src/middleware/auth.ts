@@ -176,3 +176,22 @@ export function requirePermission(...requiredPermissions: Permission[]) {
     next();
   };
 }
+
+export function requireAnyPermission(...allowedPermissions: Permission[]) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    if (!req.orgContext) {
+      next(new ForbiddenError('Organization context required'));
+      return;
+    }
+
+    const hasAny = allowedPermissions.some((p) =>
+      req.orgContext!.permissions.includes(p)
+    );
+    if (!hasAny) {
+      next(new ForbiddenError('Insufficient permissions for this action'));
+      return;
+    }
+
+    next();
+  };
+}

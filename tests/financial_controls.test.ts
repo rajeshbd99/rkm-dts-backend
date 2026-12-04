@@ -21,6 +21,7 @@ import { CounterModel } from '../src/models/Counter.model';
 import { DonationHeadModel } from '../src/models/DonationHead.model';
 import { DonorModel } from '../src/models/Donor.model';
 import { DonorCreditLedgerModel } from '../src/models/DonorCreditLedger.model';
+import { IdempotencyRecordModel } from '../src/models/IdempotencyRecord.model';
 import { MonthlyDueModel, MonthlyDueStatus } from '../src/models/MonthlyDue.model';
 import { OrganizationModel } from '../src/models/Organization.model';
 import { OrganizationMembershipModel } from '../src/models/OrganizationMembership.model';
@@ -32,6 +33,7 @@ import {
 import { PaymentAllocationModel } from '../src/models/PaymentAllocation.model';
 import { PaymentReversalModel } from '../src/models/PaymentReversal.model';
 import { PeriodLockModel, PeriodLockStatus } from '../src/models/PeriodLock.model';
+import { PeriodLockGuardModel } from '../src/models/PeriodLockGuard.model';
 import { ReceiptModel, ReceiptStatus } from '../src/models/Receipt.model';
 import { SubscriptionModel } from '../src/models/Subscription.model';
 import { UserModel } from '../src/models/User.model';
@@ -45,6 +47,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
   let admin1Token: string;
   let admin2Token: string;
   let modToken: string;
+  let accToken: string;
   let adminBToken: string;
   let orgAId: string;
   let orgBId: string;
@@ -80,12 +83,14 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
       CorrectionRequestModel.deleteMany({}),
       PaymentReversalModel.deleteMany({}),
       PeriodLockModel.deleteMany({}),
+      PeriodLockGuardModel.deleteMany({}),
+      IdempotencyRecordModel.deleteMany({}),
       CounterModel.deleteMany({}),
       AuditLogModel.deleteMany({}),
     ]);
 
     const passwordHash = await bcrypt.hash('Password123!', 10);
-    const [admin1, admin2, mod, adminB] = await UserModel.create([
+    const [admin1, admin2, mod, acc, adminB] = await UserModel.create([
       {
         name: 'Admin One',
         email: 'admin1@rkm.org',
@@ -105,6 +110,14 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
       {
         name: 'Moderator One',
         email: 'mod1@rkm.org',
+        passwordHash,
+        platformRole: PlatformRole.USER,
+        status: UserStatus.ACTIVE,
+        preferredLanguage: 'bn',
+      },
+      {
+        name: 'Accountant One',
+        email: 'acc1@rkm.org',
         passwordHash,
         platformRole: PlatformRole.USER,
         status: UserStatus.ACTIVE,
@@ -167,6 +180,14 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
         createdBy: admin1._id,
       },
       {
+        orgId: orgA._id,
+        userId: acc._id,
+        role: OrgRole.ACCOUNTANT,
+        permissions: ROLE_DEFAULT_PERMISSIONS[OrgRole.ACCOUNTANT],
+        status: 'ACTIVE',
+        createdBy: admin1._id,
+      },
+      {
         orgId: orgB._id,
         userId: adminB._id,
         role: OrgRole.ADMIN,
@@ -209,6 +230,11 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
       await request(app)
         .post('/api/v1/auth/login')
         .send({ email: 'mod1@rkm.org', password: 'Password123!' })
+    ).body.data.accessToken;
+    accToken = (
+      await request(app)
+        .post('/api/v1/auth/login')
+        .send({ email: 'acc1@rkm.org', password: 'Password123!' })
     ).body.data.accessToken;
     adminBToken = (
       await request(app)
@@ -529,5 +555,227 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
         paymentMethod: PaymentMethod.CASH,
       });
     expect(occMismatch.status).toBe(409);
+  });
+
+  it('5. Audit: reverses payment with applied credit, blocks reversal when excess credit is spent, and reverses occasional donation', async () => {
+    await request(app)
+      .post('/api/v1/subscriptions')
+      .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        donorId: donorAId,
+        monthlyAmountBdt: 500,
+        startDate: '2026-01-01T09:00:00+06:00',
+      });
+
+    await DueGenerationService.runForOrganization(new Types.ObjectId(orgAId), {
+      upToMonthKey: '2026-01',
+    });
+
+    // P1: Pay 800 BDT -> 500 pays 2026-01, 300 excess credit
+    const p1Res = await request(app)
+      .post('/api/v1/monthly-payments')
+      .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'p1-credit-gen',
+        donorId: donorAId,
+        amountBdt: 800,
+        paymentMethod: PaymentMethod.CASH,
+      });
+    const p1Id = p1Res.body.data.payment._id as string;
+
+    await DueGenerationService.runForOrganization(new Types.ObjectId(orgAId), {
+      upToMonthKey: '2026-02',
+    });
+
+    // P2: Pay 300 BDT + auto-apply 200 BDT credit -> 500 pays 2026-02, remaining credit = 100 BDT
+    const p2Res = await request(app)
+      .post('/api/v1/monthly-payments')
+      .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'p2-credit-spend',
+        donorId: donorAId,
+        amountBdt: 300,
+        paymentMethod: PaymentMethod.CASH,
+        applyCredit: true,
+      });
+    const p2Id = p2Res.body.data.payment._id as string;
+    expect(p2Res.body.data.payment.creditAppliedPaisa).toBe(20000);
+
+    // Reversing P1 while 200 BDT of its excess credit is spent in P2 -> blocked with 409
+    const blockedRevP1 = await request(app)
+      .post(`/api/v1/financial-controls/reversals/${p1Id}`)
+      .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'rev-p1-blocked',
+        reason: 'Attempt before reversing P2',
+      });
+    expect(blockedRevP1.status).toBe(409);
+
+    // Reverse P2 first -> restores 200 BDT credit (100 -> 300 BDT) and 2026-02 due to UNPAID
+    const revP2 = await request(app)
+      .post(`/api/v1/financial-controls/reversals/${p2Id}`)
+      .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'rev-p2-ok',
+        reason: 'Reverse P2 first',
+      });
+    expect(revP2.status).toBe(201);
+
+    // Now reverse P1 -> deducts 300 BDT excess credit (300 -> 0) and restores 2026-01 due
+    const revP1 = await request(app)
+      .post(`/api/v1/financial-controls/reversals/${p1Id}`)
+      .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'rev-p1-ok',
+        reason: 'Reverse P1 after P2',
+      });
+    expect(revP1.status).toBe(201);
+
+    const reconRes = await request(app)
+      .get(`/api/v1/monthly-payments/credit/${donorAId}/reconcile`)
+      .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-organization-id', orgAId);
+    expect(reconRes.body.data.isReconciled).toBe(true);
+    expect(reconRes.body.data.cachedBalancePaisa).toBe(0);
+
+    // Occasional donation reversal
+    const occRes = await request(app)
+      .post('/api/v1/occasional-donations')
+      .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'occ-to-reverse',
+        donorId: donorAId,
+        donationHeadId: headAId,
+        amountBdt: 400,
+        paymentMethod: PaymentMethod.BKASH,
+      });
+    const occPayId = occRes.body.data.payment._id as string;
+    const occRcpId = occRes.body.data.receipt._id as string;
+
+    const revOcc = await request(app)
+      .post(`/api/v1/financial-controls/reversals/${occPayId}`)
+      .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'rev-occ-001',
+        reason: 'Duplicate entry',
+      });
+    expect(revOcc.status).toBe(201);
+    expect((await PaymentModel.findById(occPayId).lean())?.status).toBe(
+      PaymentStatus.REVERSED
+    );
+    expect((await ReceiptModel.findById(occRcpId).lean())?.status).toBe(
+      ReceiptStatus.REVERSED
+    );
+  });
+
+  it('6. Audit: enforces RBAC on financial-controls endpoints, idempotency on corrections/periods, and serializes concurrent period close vs backdated payment', async () => {
+    // RBAC: Moderator blocked from financial-control read lists (403); Accountant allowed (200)
+    expect(
+      (
+        await request(app)
+          .get('/api/v1/financial-controls/waivers')
+          .set('Authorization', `Bearer ${modToken}`)
+          .set('x-organization-id', orgAId)
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .get('/api/v1/financial-controls/waivers')
+          .set('Authorization', `Bearer ${accToken}`)
+          .set('x-organization-id', orgAId)
+      ).status
+    ).toBe(200);
+    expect(
+      (
+        await request(app)
+          .get('/api/v1/financial-controls/reversals')
+          .set('Authorization', `Bearer ${modToken}`)
+          .set('x-organization-id', orgAId)
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .get('/api/v1/financial-controls/periods')
+          .set('Authorization', `Bearer ${accToken}`)
+          .set('x-organization-id', orgAId)
+      ).status
+    ).toBe(200);
+
+    // Idempotency on period close (201 -> 200 replay -> 409 mismatch)
+    const c1 = await request(app)
+      .post('/api/v1/financial-controls/periods/close')
+      .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'close-feb-001',
+        periodStart: '2026-02-01T00:00:00Z',
+        periodEnd: '2026-02-28T23:59:59Z',
+        reason: 'Feb close',
+      });
+    expect(c1.status).toBe(201);
+
+    const c1Replay = await request(app)
+      .post('/api/v1/financial-controls/periods/close')
+      .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'close-feb-001',
+        periodStart: '2026-02-01T00:00:00Z',
+        periodEnd: '2026-02-28T23:59:59Z',
+        reason: 'Feb close',
+      });
+    expect(c1Replay.status).toBe(200);
+
+    const c1Mismatch = await request(app)
+      .post('/api/v1/financial-controls/periods/close')
+      .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'close-feb-001',
+        periodStart: '2026-03-01T00:00:00Z',
+        periodEnd: '2026-03-31T23:59:59Z',
+        reason: 'Different period',
+      });
+    expect(c1Mismatch.status).toBe(409);
+
+    // Concurrent backdated occasional payment vs period close on Jan 2026
+    const [backdatedRes, closeRes] = await Promise.all([
+      request(app)
+        .post('/api/v1/occasional-donations')
+        .set('Authorization', `Bearer ${admin1Token}`)
+        .set('x-organization-id', orgAId)
+        .send({
+          idempotencyKey: 'race-backdated-jan',
+          donorId: donorAId,
+          donationHeadId: headAId,
+          amountBdt: 500,
+          paymentMethod: PaymentMethod.CASH,
+          transactionDate: '2026-01-15T10:00:00Z',
+        }),
+      request(app)
+        .post('/api/v1/financial-controls/periods/close')
+        .set('Authorization', `Bearer ${admin2Token}`)
+        .set('x-organization-id', orgAId)
+        .send({
+          idempotencyKey: 'race-close-jan',
+          periodStart: '2026-01-01T00:00:00Z',
+          periodEnd: '2026-01-31T23:59:59Z',
+          reason: 'Concurrent Jan close',
+        }),
+    ]);
+
+    expect(closeRes.status).toBe(201);
+    // Serializable outcome: either backdated committed before close (201) or was rejected by lock (423)
+    expect([201, 423]).toContain(backdatedRes.status);
   });
 });

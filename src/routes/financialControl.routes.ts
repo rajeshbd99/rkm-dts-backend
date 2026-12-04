@@ -3,6 +3,7 @@ import { Permission } from '../constants/roles';
 import { FinancialControlController } from '../controllers/FinancialControlController';
 import {
   authenticate,
+  requireAnyPermission,
   requireOrgContext,
   requirePermission,
 } from '../middleware/auth';
@@ -14,7 +15,7 @@ financialControlRouter.use(authenticate, requireOrgContext);
 // Waivers
 financialControlRouter.get(
   '/waivers',
-  requirePermission(Permission.DONOR_READ),
+  requirePermission(Permission.FINANCIAL_READ),
   FinancialControlController.listWaivers
 );
 financialControlRouter.post(
@@ -26,7 +27,7 @@ financialControlRouter.post(
 // Correction Requests
 financialControlRouter.get(
   '/corrections',
-  requirePermission(Permission.DONOR_READ),
+  requireAnyPermission(Permission.FINANCIAL_READ, Permission.PAYMENT_WRITE),
   FinancialControlController.listCorrections
 );
 financialControlRouter.post(
@@ -36,19 +37,19 @@ financialControlRouter.post(
 );
 financialControlRouter.post(
   '/corrections/:requestId/approve',
-  requirePermission(Permission.WAIVER_APPROVE),
+  requirePermission(Permission.CORRECTION_APPROVE),
   FinancialControlController.approveCorrection
 );
 financialControlRouter.post(
   '/corrections/:requestId/reject',
-  requirePermission(Permission.WAIVER_APPROVE),
+  requirePermission(Permission.CORRECTION_APPROVE),
   FinancialControlController.rejectCorrection
 );
 
 // Payment Reversals
 financialControlRouter.get(
   '/reversals',
-  requirePermission(Permission.DONOR_READ),
+  requirePermission(Permission.FINANCIAL_READ),
   FinancialControlController.listReversals
 );
 financialControlRouter.post(
@@ -60,16 +61,16 @@ financialControlRouter.post(
 // Period Locks
 financialControlRouter.get(
   '/periods',
-  requirePermission(Permission.DONOR_READ),
+  requirePermission(Permission.FINANCIAL_READ),
   FinancialControlController.listPeriods
 );
 financialControlRouter.post(
   '/periods/close',
-  requirePermission(Permission.ORG_PROFILE_WRITE),
+  requirePermission(Permission.PERIOD_LOCK_MANAGE),
   FinancialControlController.closePeriod
 );
 financialControlRouter.post(
   '/periods/:lockId/reopen',
-  requirePermission(Permission.REVERSAL_APPROVE),
+  requirePermission(Permission.PERIOD_LOCK_MANAGE),
   FinancialControlController.reopenPeriod
 );

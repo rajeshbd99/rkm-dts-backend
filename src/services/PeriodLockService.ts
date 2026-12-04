@@ -6,7 +6,10 @@ import {
   PeriodLockedError,
   ValidationError,
 } from '../errors/AppError';
+import { IdempotencyRecordModel } from '../models/IdempotencyRecord.model';
 import { PeriodLockModel, PeriodLockStatus } from '../models/PeriodLock.model';
+import { PeriodLockGuardModel } from '../models/PeriodLockGuard.model';
+import { computeRequestHash } from '../utils/idempotency';
 import {
   closePeriodSchema,
   reopenPeriodSchema,
@@ -17,11 +20,39 @@ type ClosePeriodInput = z.infer<typeof closePeriodSchema>;
 type ReopenPeriodInput = z.infer<typeof reopenPeriodSchema>;
 
 export class PeriodLockService {
+  private static async touchGuard(
+    orgId: Types.ObjectId,
+    session: ClientSession
+  ): Promise<void> {
+    try {
+      await PeriodLockGuardModel.updateOne(
+        { orgId },
+        { $inc: { guardVersion: 1 } },
+        { upsert: true, session }
+      ).exec();
+    } catch (err: unknown) {
+      const mongoErr = err as { code?: number };
+      if (mongoErr.code === 11000) {
+        await PeriodLockGuardModel.updateOne(
+          { orgId },
+          { $inc: { guardVersion: 1 } },
+          { session }
+        ).exec();
+        return;
+      }
+      throw err;
+    }
+  }
+
   static async assertPeriodOpen(
     orgId: Types.ObjectId,
     targetDate: Date,
     session?: ClientSession
   ): Promise<void> {
+    if (session) {
+      await this.touchGuard(orgId, session);
+    }
+
     const query = PeriodLockModel.findOne({
       orgId,
       status: PeriodLockStatus.CLOSED,
@@ -52,11 +83,41 @@ export class PeriodLockService {
       throw new ValidationError('periodStart must be before or equal to periodEnd');
     }
 
+    const requestHash = computeRequestHash({
+      operation: 'PERIOD_CLOSE',
+      orgId: orgId.toString(),
+      periodStart: input.periodStart.toISOString(),
+      periodEnd: input.periodEnd.toISOString(),
+      reason: input.reason,
+    });
+
+    if (input.idempotencyKey) {
+      const existing = await IdempotencyRecordModel.findOne({
+        orgId,
+        scope: 'period:close',
+        idempotencyKey: input.idempotencyKey,
+      })
+        .lean()
+        .exec();
+
+      if (existing) {
+        if (existing.requestHash !== requestHash) {
+          throw new ConflictError(
+            'Idempotency key already used with a different period close payload',
+            'IDEMPOTENCY_CONFLICT'
+          );
+        }
+        return { ...existing.responseBody, idempotentReplay: true };
+      }
+    }
+
     const session = await mongoose.startSession();
     try {
-      let createdLock: unknown = null;
+      let createdLock: Record<string, unknown> | null = null;
       await session.withTransaction(
         async () => {
+          await this.touchGuard(orgId, session);
+
           const overlapping = await PeriodLockModel.findOne({
             orgId,
             status: PeriodLockStatus.CLOSED,
@@ -106,7 +167,22 @@ export class PeriodLockService {
             },
           });
 
-          createdLock = lockDoc.toObject();
+          createdLock = lockDoc.toObject() as unknown as Record<string, unknown>;
+
+          if (input.idempotencyKey) {
+            await IdempotencyRecordModel.create(
+              [
+                {
+                  orgId,
+                  scope: 'period:close',
+                  idempotencyKey: input.idempotencyKey,
+                  requestHash,
+                  responseBody: createdLock,
+                },
+              ],
+              { session }
+            );
+          }
         },
         {
           readConcern: { level: 'snapshot' },
@@ -114,7 +190,28 @@ export class PeriodLockService {
         }
       );
 
-      return createdLock;
+      return createdLock!;
+    } catch (err: unknown) {
+      const mongoErr = err as { code?: number };
+      if (mongoErr.code === 11000 && input.idempotencyKey) {
+        const raced = await IdempotencyRecordModel.findOne({
+          orgId,
+          scope: 'period:close',
+          idempotencyKey: input.idempotencyKey,
+        })
+          .lean()
+          .exec();
+        if (raced) {
+          if (raced.requestHash !== requestHash) {
+            throw new ConflictError(
+              'Idempotency key already used with a different period close payload',
+              'IDEMPOTENCY_CONFLICT'
+            );
+          }
+          return { ...raced.responseBody, idempotentReplay: true };
+        }
+      }
+      throw err;
     } finally {
       await session.endSession();
     }
@@ -132,11 +229,40 @@ export class PeriodLockService {
       throw new ValidationError('Invalid period lock ID');
     }
 
+    const requestHash = computeRequestHash({
+      operation: 'PERIOD_REOPEN',
+      orgId: orgId.toString(),
+      lockId,
+      reason: input.reason,
+    });
+
+    if (input.idempotencyKey) {
+      const existing = await IdempotencyRecordModel.findOne({
+        orgId,
+        scope: 'period:reopen',
+        idempotencyKey: input.idempotencyKey,
+      })
+        .lean()
+        .exec();
+
+      if (existing) {
+        if (existing.requestHash !== requestHash) {
+          throw new ConflictError(
+            'Idempotency key already used with a different period reopen payload',
+            'IDEMPOTENCY_CONFLICT'
+          );
+        }
+        return { ...existing.responseBody, idempotentReplay: true };
+      }
+    }
+
     const session = await mongoose.startSession();
     try {
-      let updatedLock: unknown = null;
+      let updatedLock: Record<string, unknown> | null = null;
       await session.withTransaction(
         async () => {
+          await this.touchGuard(orgId, session);
+
           const lock = await PeriodLockModel.findOne({
             _id: new Types.ObjectId(lockId),
             orgId,
@@ -175,7 +301,22 @@ export class PeriodLockService {
             },
           });
 
-          updatedLock = lock.toObject();
+          updatedLock = lock.toObject() as unknown as Record<string, unknown>;
+
+          if (input.idempotencyKey) {
+            await IdempotencyRecordModel.create(
+              [
+                {
+                  orgId,
+                  scope: 'period:reopen',
+                  idempotencyKey: input.idempotencyKey,
+                  requestHash,
+                  responseBody: updatedLock,
+                },
+              ],
+              { session }
+            );
+          }
         },
         {
           readConcern: { level: 'snapshot' },
@@ -183,7 +324,28 @@ export class PeriodLockService {
         }
       );
 
-      return updatedLock;
+      return updatedLock!;
+    } catch (err: unknown) {
+      const mongoErr = err as { code?: number };
+      if (mongoErr.code === 11000 && input.idempotencyKey) {
+        const raced = await IdempotencyRecordModel.findOne({
+          orgId,
+          scope: 'period:reopen',
+          idempotencyKey: input.idempotencyKey,
+        })
+          .lean()
+          .exec();
+        if (raced) {
+          if (raced.requestHash !== requestHash) {
+            throw new ConflictError(
+              'Idempotency key already used with a different period reopen payload',
+              'IDEMPOTENCY_CONFLICT'
+            );
+          }
+          return { ...raced.responseBody, idempotentReplay: true };
+        }
+      }
+      throw err;
     } finally {
       await session.endSession();
     }
