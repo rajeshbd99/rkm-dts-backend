@@ -22,6 +22,7 @@ import { DonationHeadModel } from '../src/models/DonationHead.model';
 import { DonorModel } from '../src/models/Donor.model';
 import { DonorCreditLedgerModel } from '../src/models/DonorCreditLedger.model';
 import { IdempotencyRecordModel } from '../src/models/IdempotencyRecord.model';
+import { ModeratorAssignmentModel } from '../src/models/ModeratorAssignment.model';
 import { MonthlyDueModel, MonthlyDueStatus } from '../src/models/MonthlyDue.model';
 import { OrganizationModel } from '../src/models/Organization.model';
 import { OrganizationMembershipModel } from '../src/models/OrganizationMembership.model';
@@ -88,6 +89,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
       PeriodLockModel.deleteMany({}),
       PeriodLockGuardModel.deleteMany({}),
       IdempotencyRecordModel.deleteMany({}),
+      ModeratorAssignmentModel.deleteMany({}),
       CounterModel.deleteMany({}),
       AuditLogModel.deleteMany({}),
     ]);
@@ -263,6 +265,17 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
         .set('Authorization', `Bearer ${adminBToken}`)
         .send({ password: 'Password123!' })
     ).body.data.reauthToken;
+
+    await ModeratorAssignmentModel.create({
+      orgId: orgA._id,
+      moderatorUserId: mod._id,
+      scopeType: 'ALL',
+      areas: [],
+      donorIds: [],
+      isActive: true,
+      assignedBy: admin1._id,
+      assignedAt: new Date(),
+    });
   });
 
   it('1. Waivers: enforces Admin RBAC, outstanding limit, idempotency (200 replay & 409 mismatch)', async () => {
@@ -405,6 +418,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
     const firstApp = await request(app)
       .post(`/api/v1/financial-controls/corrections/${reqId}/approve`)
       .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-reauth-token', admin1Reauth)
       .set('x-organization-id', orgAId)
       .send({ idempotencyKey: 'corr-app-1', reason: 'First admin verified' });
     expect(firstApp.status).toBe(200);
@@ -414,6 +428,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
     const sameAdminSecond = await request(app)
       .post(`/api/v1/financial-controls/corrections/${reqId}/approve`)
       .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-reauth-token', admin1Reauth)
       .set('x-organization-id', orgAId)
       .send({
         idempotencyKey: 'corr-app-same',
@@ -425,6 +440,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
     const secondApp = await request(app)
       .post(`/api/v1/financial-controls/corrections/${reqId}/approve`)
       .set('Authorization', `Bearer ${admin2Token}`)
+      .set('x-reauth-token', admin2Reauth)
       .set('x-organization-id', orgAId)
       .send({ idempotencyKey: 'corr-app-2', reason: 'Second admin verified' });
     expect(secondApp.status).toBe(200);

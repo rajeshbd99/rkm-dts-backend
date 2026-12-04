@@ -371,11 +371,26 @@ export class OccasionalDonationService {
     };
   }
 
-  static async list(orgId: Types.ObjectId, query: ListDonationsQuery) {
+  static async list(
+    orgId: Types.ObjectId,
+    query: ListDonationsQuery,
+    actorUid?: string,
+    actorRole?: string
+  ) {
     const filter: Record<string, unknown> = {
       orgId,
       donationType: DonationType.OCCASIONAL,
     };
+    if (actorUid && actorRole) {
+      const allowedIds = await AssignmentService.getAllowedDonorIds(
+        orgId,
+        actorUid,
+        actorRole
+      );
+      if (allowedIds !== null) {
+        filter.donorId = { $in: allowedIds };
+      }
+    }
     if (query.donorId && Types.ObjectId.isValid(query.donorId)) {
       filter.donorId = new Types.ObjectId(query.donorId);
     }

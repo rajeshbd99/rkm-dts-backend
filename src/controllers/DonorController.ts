@@ -55,7 +55,12 @@ export class DonorController {
   ): Promise<void> {
     try {
       const query = listDonorsQuerySchema.parse(req.query);
-      const result = await DonorService.listDonors(req.orgContext!.orgId, query);
+      const result = await DonorService.listDonors(
+        req.orgContext!.orgId,
+        query,
+        req.authUser!.id,
+        req.orgContext!.role
+      );
       sendSuccess(res, result, 'Donors retrieved');
     } catch (err) {
       next(err);
@@ -70,7 +75,9 @@ export class DonorController {
     try {
       const donor = await DonorService.getDonorById(
         req.orgContext!.orgId,
-        String(req.params.id)
+        String(req.params.id),
+        req.authUser!.id,
+        req.orgContext!.role
       );
       sendSuccess(res, { donor }, 'Donor retrieved');
     } catch (err) {

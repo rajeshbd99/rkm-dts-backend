@@ -28,6 +28,7 @@ import {
   subscriptionLifecycleSchema,
   updateSubscriptionSchema,
 } from '../validators/monthly.validator';
+import { AssignmentService } from './AssignmentService';
 import { AuditLogService } from './AuditLogService';
 
 type CreateSubInput = z.infer<typeof createSubscriptionSchema>;
@@ -68,6 +69,12 @@ export class SubscriptionService {
     if (!donor) {
       throw new NotFoundError('Active donor not found in this organization');
     }
+    await AssignmentService.assertModeratorDonorAccess(
+      orgId,
+      actorUid,
+      actorRole,
+      donor
+    );
 
     if (input.collectorId && !Types.ObjectId.isValid(input.collectorId)) {
       throw new ValidationError('Invalid collectorId');
@@ -146,8 +153,23 @@ export class SubscriptionService {
     }
   }
 
-  static async list(orgId: Types.ObjectId, query: ListSubQuery) {
+  static async list(
+    orgId: Types.ObjectId,
+    query: ListSubQuery,
+    actorUid?: string,
+    actorRole?: string
+  ) {
     const filter: Record<string, unknown> = { orgId };
+    if (actorUid && actorRole) {
+      const allowedIds = await AssignmentService.getAllowedDonorIds(
+        orgId,
+        actorUid,
+        actorRole
+      );
+      if (allowedIds !== null) {
+        filter.donorId = { $in: allowedIds };
+      }
+    }
     if (query.donorId) {
       if (!Types.ObjectId.isValid(query.donorId)) {
         throw new ValidationError('Invalid donorId');
@@ -182,7 +204,12 @@ export class SubscriptionService {
     };
   }
 
-  static async getById(orgId: Types.ObjectId, subscriptionId: string) {
+  static async getById(
+    orgId: Types.ObjectId,
+    subscriptionId: string,
+    actorUid?: string,
+    actorRole?: string
+  ) {
     if (!Types.ObjectId.isValid(subscriptionId)) {
       throw new ValidationError('Invalid subscriptionId');
     }
@@ -191,12 +218,24 @@ export class SubscriptionService {
       _id: new Types.ObjectId(subscriptionId),
       orgId,
     })
-      .populate('donorId', 'donorCode name phone creditBalancePaisa status')
+      .populate('donorId', 'donorCode name phone area creditBalancePaisa status')
       .lean()
       .exec();
 
     if (!sub) {
       throw new NotFoundError('Subscription not found');
+    }
+    if (actorUid && actorRole) {
+      const donorObj = sub.donorId as unknown as {
+        _id: Types.ObjectId;
+        area?: string;
+      };
+      await AssignmentService.assertModeratorDonorAccess(
+        orgId,
+        actorUid,
+        actorRole,
+        donorObj
+      );
     }
 
     const [amountHistory, rawDues] = await Promise.all([

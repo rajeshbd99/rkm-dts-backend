@@ -11,6 +11,7 @@ import {
   AssignmentScopeType,
   ModeratorAssignmentModel,
 } from '../models/ModeratorAssignment.model';
+import { DonorModel } from '../models/Donor.model';
 import { OrganizationMembershipModel } from '../models/OrganizationMembership.model';
 import { AuditLogService } from './AuditLogService';
 
@@ -149,6 +150,80 @@ export class AssignmentService {
       .exec();
   }
 
+  static async getAllowedDonorIds(
+    orgId: Types.ObjectId,
+    actorUid: string,
+    actorRole: string
+  ): Promise<Types.ObjectId[] | null> {
+    if (actorRole !== OrgRole.MODERATOR) return null;
+
+    const assignments = await ModeratorAssignmentModel.find({
+      orgId,
+      moderatorUserId: new Types.ObjectId(actorUid),
+      isActive: true,
+    })
+      .lean()
+      .exec();
+
+    if (assignments.length === 0) {
+      throw new ForbiddenError(
+        'No active collection assignment for this Moderator',
+        'NO_ACTIVE_ASSIGNMENT'
+      );
+    }
+
+    if (assignments.some((a) => a.scopeType === AssignmentScopeType.ALL)) {
+      return null;
+    }
+
+    const explicitIds = new Set<string>();
+    const areaNames = new Set<string>();
+
+    for (const a of assignments) {
+      if (a.scopeType === AssignmentScopeType.DONOR) {
+        for (const id of a.donorIds) {
+          explicitIds.add(String(id));
+        }
+      } else if (a.scopeType === AssignmentScopeType.AREA) {
+        for (const area of a.areas) {
+          areaNames.add(area.trim().toLowerCase());
+        }
+      }
+    }
+
+    const orClauses: Record<string, unknown>[] = [];
+    if (explicitIds.size > 0) {
+      orClauses.push({
+        _id: {
+          $in: Array.from(explicitIds).map((id) => new Types.ObjectId(id)),
+        },
+      });
+    }
+    if (areaNames.size > 0) {
+      orClauses.push({
+        area: {
+          $in: Array.from(areaNames).map(
+            (name) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')
+          ),
+        },
+      });
+    }
+
+    if (orClauses.length === 0) {
+      return [];
+    }
+
+    const matchingDonors = await DonorModel.find({
+      orgId,
+      $or: orClauses,
+    })
+      .select('_id')
+      .lean()
+      .exec();
+
+    return matchingDonors.map((d) => d._id);
+  }
+
   static async assertModeratorDonorAccess(
     orgId: Types.ObjectId,
     actorUid: string,
@@ -165,9 +240,13 @@ export class AssignmentService {
       .lean()
       .exec();
 
-    // If no scoped assignments exist, fall back to org-level Moderator permissions;
-    // once scoped assignments are configured, strictly enforce donor/area boundaries.
-    if (assignments.length === 0) return;
+    if (assignments.length === 0) {
+      throw new ForbiddenError(
+        'No active collection assignment for this Moderator',
+        'NO_ACTIVE_ASSIGNMENT'
+      );
+    }
+
     if (assignments.some((a) => a.scopeType === AssignmentScopeType.ALL)) return;
 
     const donorIdStr = String(donor._id);

@@ -1105,12 +1105,24 @@ export class MonthlyPaymentService {
 
   static async listMonthlyPayments(
     orgId: Types.ObjectId,
-    query: ListMonthlyPaymentsQuery
+    query: ListMonthlyPaymentsQuery,
+    actorUid?: string,
+    actorRole?: string
   ) {
     const filter: Record<string, unknown> = {
       orgId,
       donationType: DonationType.MONTHLY,
     };
+    if (actorUid && actorRole) {
+      const allowedIds = await AssignmentService.getAllowedDonorIds(
+        orgId,
+        actorUid,
+        actorRole
+      );
+      if (allowedIds !== null) {
+        filter.donorId = { $in: allowedIds };
+      }
+    }
     if (query.donorId) {
       if (!Types.ObjectId.isValid(query.donorId)) {
         throw new ValidationError('Invalid donorId');

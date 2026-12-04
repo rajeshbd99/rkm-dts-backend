@@ -12,6 +12,7 @@ import {
   mergeDonorsSchema,
   updateDonorSchema,
 } from '../validators/donor.validator';
+import { AssignmentService } from './AssignmentService';
 import { AuditLogService } from './AuditLogService';
 
 type CreateDonorInput = z.infer<typeof createDonorSchema>;
@@ -161,11 +162,27 @@ export class DonorService {
     return { donor, duplicateWarnings: duplicates };
   }
 
-  static async listDonors(orgId: Types.ObjectId, query: ListDonorsQuery) {
+  static async listDonors(
+    orgId: Types.ObjectId,
+    query: ListDonorsQuery,
+    actorUid?: string,
+    actorRole?: string
+  ) {
     const filter: FilterQuery<IDonor> = {
       orgId,
       status: query.status ?? { $ne: DonorStatus.MERGED },
     };
+
+    if (actorUid && actorRole) {
+      const allowedIds = await AssignmentService.getAllowedDonorIds(
+        orgId,
+        actorUid,
+        actorRole
+      );
+      if (allowedIds !== null) {
+        filter._id = { $in: allowedIds };
+      }
+    }
 
     if (query.area) {
       filter.area = new RegExp(`^${escapeRegex(query.area)}`, 'i');
@@ -227,7 +244,12 @@ export class DonorService {
     };
   }
 
-  static async getDonorById(orgId: Types.ObjectId, donorId: string) {
+  static async getDonorById(
+    orgId: Types.ObjectId,
+    donorId: string,
+    actorUid?: string,
+    actorRole?: string
+  ) {
     if (!Types.ObjectId.isValid(donorId)) {
       throw new ValidationError('Invalid donor ID');
     }
@@ -240,6 +262,14 @@ export class DonorService {
 
     if (!donor) {
       throw new NotFoundError('Donor not found');
+    }
+    if (actorUid && actorRole) {
+      await AssignmentService.assertModeratorDonorAccess(
+        orgId,
+        actorUid,
+        actorRole,
+        donor
+      );
     }
     return donor;
   }

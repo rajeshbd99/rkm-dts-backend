@@ -22,6 +22,7 @@ import { DonorModel } from '../src/models/Donor.model';
 import { IdempotencyRecordModel } from '../src/models/IdempotencyRecord.model';
 import { JobExecutionLogModel } from '../src/models/JobExecutionLog.model';
 import { JobLockModel } from '../src/models/JobLock.model';
+import { ModeratorAssignmentModel } from '../src/models/ModeratorAssignment.model';
 import { MonthlyDueModel } from '../src/models/MonthlyDue.model';
 import { NotificationModel } from '../src/models/Notification.model';
 import { OrganizationModel } from '../src/models/Organization.model';
@@ -81,6 +82,7 @@ describe('Phase 7: Reports, Dashboards, Notifications, WhatsApp & Settlements', 
       NotificationModel.deleteMany({}),
       JobLockModel.deleteMany({}),
       JobExecutionLogModel.deleteMany({}),
+      ModeratorAssignmentModel.deleteMany({}),
       PeriodLockModel.deleteMany({}),
       PeriodLockGuardModel.deleteMany({}),
       IdempotencyRecordModel.deleteMany({}),
@@ -251,6 +253,17 @@ describe('Phase 7: Reports, Dashboards, Notifications, WhatsApp & Settlements', 
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ password: 'Password123!' })
     ).body.data.reauthToken;
+
+    await ModeratorAssignmentModel.create({
+      orgId: orgA._id,
+      moderatorUserId: mod._id,
+      scopeType: 'ALL',
+      areas: [],
+      donorIds: [],
+      isActive: true,
+      assignedBy: admin._id,
+      assignedAt: new Date(),
+    });
   });
 
   it('1. Settlements: computes discrepancy, prevents duplicate/concurrent claims, enforces RBAC & immutability, and releases on reject', async () => {

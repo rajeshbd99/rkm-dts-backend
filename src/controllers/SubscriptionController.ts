@@ -30,7 +30,9 @@ export class SubscriptionController {
       const query = listSubscriptionsQuerySchema.parse(req.query);
       const data = await SubscriptionService.list(
         req.orgContext!.orgId,
-        query
+        query,
+        req.authUser!.id,
+        req.orgContext!.role
       );
       return sendSuccess(res, data, 'Subscriptions retrieved');
     } catch (err) {
@@ -42,7 +44,9 @@ export class SubscriptionController {
     try {
       const data = await SubscriptionService.getById(
         req.orgContext!.orgId,
-        String(req.params.subscriptionId)
+        String(req.params.subscriptionId),
+        req.authUser!.id,
+        req.orgContext!.role
       );
       return sendSuccess(res, data, 'Subscription details retrieved');
     } catch (err) {

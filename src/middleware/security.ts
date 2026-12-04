@@ -34,6 +34,8 @@ export function sanitizeNoSqlInput(
     for (const key of Object.keys(req.query)) {
       if (!(key in cleaned)) {
         delete req.query[key];
+      } else {
+        (req.query as Record<string, unknown>)[key] = cleaned[key];
       }
     }
   }

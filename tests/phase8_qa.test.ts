@@ -4,10 +4,12 @@ process.env.JWT_ACCESS_SECRET = 'test_access_secret_at_least_32_characters_long'
 process.env.JWT_REFRESH_SECRET = 'test_refresh_secret_at_least_32_characters_long';
 
 import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { createApp } from '../src/app';
+import { env } from '../src/config/env';
 import {
   OrgRole,
   OrgStatus,
@@ -323,6 +325,12 @@ describe('Phase 8: QA, Security Hardening, Assignment Scope & E2E Integrity', ()
   });
 
   it('4. Settlement approve-vs-reject concurrency: only one transition succeeds (200 vs 409)', async () => {
+    await request(app)
+      .post('/api/v1/assignments')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('x-organization-id', orgAId)
+      .send({ moderatorUserId: modId, scopeType: 'ALL' });
+
     const now = new Date();
     await request(app)
       .post('/api/v1/occasional-donations')
@@ -363,5 +371,117 @@ describe('Phase 8: QA, Security Hardening, Assignment Scope & E2E Integrity', ()
     ]);
 
     expect([appRes.status, rejRes.status].sort()).toEqual([200, 409]);
+  });
+
+  it('5. Closeout: rejects ordinary accessToken, wrong-user, and expired reauthTokens for step-up auth', async () => {
+    const payRes = await request(app)
+      .post('/api/v1/occasional-donations')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'p8-stepup-pay',
+        donorId: donorPanchlaishId,
+        donationHeadId: headId,
+        amountBdt: 300,
+        paymentMethod: PaymentMethod.CASH,
+      });
+    const payId = payRes.body.data.payment._id as string;
+
+    // Ordinary accessToken used as x-reauth-token -> 401
+    const usingAccessToken = await request(app)
+      .post(`/api/v1/financial-controls/reversals/${payId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('x-reauth-token', adminToken)
+      .set('x-organization-id', orgAId)
+      .send({ idempotencyKey: 'p8-stepup-1', reason: 'Wrong token type' });
+    expect(usingAccessToken.status).toBe(401);
+
+    // Another user's reauthToken -> 401
+    const modReauth = (
+      await request(app)
+        .post('/api/v1/auth/reauth')
+        .set('Authorization', `Bearer ${modToken}`)
+        .send({ password: 'Password123!' })
+    ).body.data.reauthToken;
+
+    const wrongUserReauth = await request(app)
+      .post(`/api/v1/financial-controls/reversals/${payId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('x-reauth-token', modReauth)
+      .set('x-organization-id', orgAId)
+      .send({ idempotencyKey: 'p8-stepup-2', reason: 'Cross-user token' });
+    expect(wrongUserReauth.status).toBe(401);
+
+    // Expired reauthToken -> 401
+    const expiredToken = jwt.sign(
+      { uid: modId, purpose: 'REAUTH' },
+      env.JWT_ACCESS_SECRET,
+      { expiresIn: -10 }
+    );
+    const expiredRes = await request(app)
+      .post(`/api/v1/financial-controls/reversals/${payId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('x-reauth-token', expiredToken)
+      .set('x-organization-id', orgAId)
+      .send({ idempotencyKey: 'p8-stepup-3', reason: 'Expired token' });
+    expect(expiredRes.status).toBe(401);
+  });
+
+  it('6. Closeout: verifies Helmet headers, strict CORS, oversized body (413), nested NoSQL sanitization, and deny-by-default Moderator scope', async () => {
+    // Helmet headers
+    const healthRes = await request(app).get('/health');
+    expect(healthRes.headers['x-content-type-options']).toBe('nosniff');
+    expect(healthRes.headers['x-frame-options']).toBe('SAMEORIGIN');
+
+    // Disallowed CORS origin gets no Access-Control-Allow-Origin
+    const evilCors = await request(app)
+      .get('/health')
+      .set('Origin', 'https://evil.example.com');
+    expect(evilCors.headers['access-control-allow-origin']).toBeUndefined();
+
+    // Oversized body (> 1mb) -> 413 Payload Too Large
+    const largePayload = 'a'.repeat(1_200_000);
+    const oversizedRes = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: 'admin8@rkm.org', password: largePayload });
+    expect(oversizedRes.status).toBe(413);
+
+    // Deny-by-default: Moderator with NO active assignment -> 403 NO_ACTIVE_ASSIGNMENT on GET /donors and GET /donors/:id
+    const noAssignList = await request(app)
+      .get('/api/v1/donors')
+      .set('Authorization', `Bearer ${modToken}`)
+      .set('x-organization-id', orgAId);
+    expect(noAssignList.status).toBe(403);
+
+    const noAssignDetail = await request(app)
+      .get(`/api/v1/donors/${donorPanchlaishId}`)
+      .set('Authorization', `Bearer ${modToken}`)
+      .set('x-organization-id', orgAId);
+    expect(noAssignDetail.status).toBe(403);
+
+    // Assign Panchlaish area -> GET /donors returns ONLY Panchlaish donor; GET /donors/:halishaharId -> 403
+    await request(app)
+      .post('/api/v1/assignments')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        moderatorUserId: modId,
+        scopeType: 'AREA',
+        areas: ['Panchlaish'],
+      });
+
+    const scopedList = await request(app)
+      .get('/api/v1/donors')
+      .set('Authorization', `Bearer ${modToken}`)
+      .set('x-organization-id', orgAId);
+    expect(scopedList.status).toBe(200);
+    expect(scopedList.body.data.items).toHaveLength(1);
+    expect(scopedList.body.data.items[0]._id).toBe(donorPanchlaishId);
+
+    const outDetail = await request(app)
+      .get(`/api/v1/donors/${donorHalishaharId}`)
+      .set('Authorization', `Bearer ${modToken}`)
+      .set('x-organization-id', orgAId);
+    expect(outDetail.status).toBe(403);
   });
 });

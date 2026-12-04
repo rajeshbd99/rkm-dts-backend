@@ -133,6 +133,13 @@ describe('Phase 4: Occasional Donations, Receipts, Transactions & PDF', () => {
     });
     modAToken = modLogin.body.data.accessToken as string;
 
+    const modUserId = modLogin.body.data.user.id as string;
+    await request(app)
+      .post('/api/v1/assignments')
+      .set('Authorization', `Bearer ${adminAToken}`)
+      .set('x-organization-id', orgAId)
+      .send({ moderatorUserId: modUserId, scopeType: 'ALL' });
+
     const headRes = await request(app)
       .post('/api/v1/donation-heads')
       .set('Authorization', `Bearer ${adminAToken}`)

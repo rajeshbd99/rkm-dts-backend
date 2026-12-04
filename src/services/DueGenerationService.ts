@@ -26,6 +26,7 @@ import {
   toDhakaParts,
 } from '../utils/bdCalendar';
 import { listMonthlyDuesQuerySchema } from '../validators/monthly.validator';
+import { AssignmentService } from './AssignmentService';
 
 type ListDuesQuery = z.infer<typeof listMonthlyDuesQuerySchema>;
 
@@ -280,9 +281,21 @@ export class DueGenerationService {
   static async listDues(
     orgId: Types.ObjectId,
     query: ListDuesQuery,
-    now = new Date()
+    now = new Date(),
+    actorUid?: string,
+    actorRole?: string
   ) {
     const filter: Record<string, unknown> = { orgId };
+    if (actorUid && actorRole) {
+      const allowedIds = await AssignmentService.getAllowedDonorIds(
+        orgId,
+        actorUid,
+        actorRole
+      );
+      if (allowedIds !== null) {
+        filter.donorId = { $in: allowedIds };
+      }
+    }
     if (query.donorId) {
       if (!Types.ObjectId.isValid(query.donorId)) {
         throw new ValidationError('Invalid donorId');

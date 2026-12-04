@@ -116,6 +116,13 @@ describe('Phase 3: Donor Management', () => {
       password: 'Password123!',
     });
     modAToken = modLogin.body.data.accessToken as string;
+
+    const modUserId = modLogin.body.data.user.id as string;
+    await request(app)
+      .post('/api/v1/assignments')
+      .set('Authorization', `Bearer ${adminAToken}`)
+      .set('x-organization-id', orgAId)
+      .send({ moderatorUserId: modUserId, scopeType: 'ALL' });
   });
 
   it('normalizes Bangladeshi phone formats and rejects invalid numbers', () => {

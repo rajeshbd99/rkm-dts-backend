@@ -52,6 +52,27 @@ export function errorHandler(
     return;
   }
 
+  const httpErr = err as { status?: number; statusCode?: number; type?: string };
+  if (httpErr?.type === 'entity.too.large' || httpErr?.status === 413) {
+    res.status(413).json({
+      success: false,
+      message: 'Request payload exceeds the maximum allowed size',
+      code: 'PAYLOAD_TOO_LARGE',
+      ...(correlationId ? { correlationId } : {}),
+    });
+    return;
+  }
+
+  if (httpErr?.type === 'entity.parse.failed' || httpErr?.status === 400) {
+    res.status(400).json({
+      success: false,
+      message: 'Malformed JSON request body',
+      code: 'INVALID_JSON',
+      ...(correlationId ? { correlationId } : {}),
+    });
+    return;
+  }
+
   logger.error({ err, correlationId, path: req.path }, 'Unhandled unexpected error');
 
   res.status(500).json({

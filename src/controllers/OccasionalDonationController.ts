@@ -36,7 +36,9 @@ export class OccasionalDonationController {
       const query = listOccasionalDonationsQuerySchema.parse(req.query);
       const result = await OccasionalDonationService.list(
         req.orgContext!.orgId,
-        query
+        query,
+        req.authUser!.id,
+        req.orgContext!.role
       );
       sendSuccess(res, result, 'Occasional donations retrieved');
     } catch (err) {

@@ -29,7 +29,10 @@ export class MonthlyDueController {
       const query = listMonthlyDuesQuerySchema.parse(req.query);
       const data = await DueGenerationService.listDues(
         req.orgContext!.orgId,
-        query
+        query,
+        new Date(),
+        req.authUser!.id,
+        req.orgContext!.role
       );
       return sendSuccess(res, data, 'Monthly dues retrieved');
     } catch (err) {

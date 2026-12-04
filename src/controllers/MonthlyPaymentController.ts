@@ -91,7 +91,9 @@ export class MonthlyPaymentController {
       const query = listMonthlyPaymentsQuerySchema.parse(req.query);
       const data = await MonthlyPaymentService.listMonthlyPayments(
         req.orgContext!.orgId,
-        query
+        query,
+        req.authUser!.id,
+        req.orgContext!.role
       );
       return sendSuccess(res, data, 'Monthly payments retrieved');
     } catch (err) {

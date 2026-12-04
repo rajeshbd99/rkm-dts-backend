@@ -39,6 +39,7 @@ financialControlRouter.post(
 financialControlRouter.post(
   '/corrections/:requestId/approve',
   requirePermission(Permission.CORRECTION_APPROVE),
+  requireStepUpAuth,
   FinancialControlController.approveCorrection
 );
 financialControlRouter.post(
