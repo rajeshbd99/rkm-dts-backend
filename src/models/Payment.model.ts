@@ -37,6 +37,7 @@ export interface IPayment extends Document {
   collectorId: Types.ObjectId;
   status: PaymentStatus;
   receiptId?: Types.ObjectId;
+  settlementId?: Types.ObjectId | null;
   idempotencyKey: string;
   requestHash?: string;
   notes?: string;
@@ -132,6 +133,11 @@ const paymentSchema = new Schema<IPayment>(
     receiptId: {
       type: Schema.Types.ObjectId,
       ref: 'Receipt',
+    },
+    settlementId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Settlement',
+      default: null,
     },
     idempotencyKey: {
       type: String,

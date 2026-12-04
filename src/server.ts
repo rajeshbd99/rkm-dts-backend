@@ -4,6 +4,7 @@ import { checkReplicaSetSupport, connectDatabase, disconnectDatabase } from './c
 import { env } from './config/env';
 import { logger } from './config/logger';
 import { DueGenerationService } from './services/DueGenerationService';
+import { NotificationService } from './services/NotificationService';
 
 async function bootstrap(): Promise<void> {
   await connectDatabase();
@@ -23,9 +24,13 @@ async function bootstrap(): Promise<void> {
       DueGenerationService.runCatchUpAllActiveOrgs()
         .then((results) => {
           logger.info({ orgCount: results.length }, 'Startup monthly due catch-up completed');
+          return NotificationService.runCatchUpAllActiveOrgs();
+        })
+        .then((notifResults) => {
+          logger.info({ orgCount: notifResults.length }, 'Startup reminder catch-up completed');
         })
         .catch((err) => {
-          logger.error({ err }, 'Startup monthly due catch-up failed');
+          logger.error({ err }, 'Startup catch-up failed');
         });
     }
   });

@@ -21,7 +21,14 @@ import { monthlyDueRouter } from './routes/monthlyDue.routes';
 import { monthlyPaymentRouter } from './routes/monthlyPayment.routes';
 import { occasionalDonationRouter } from './routes/occasionalDonation.routes';
 import { organizationRouter } from './routes/organization.routes';
+import {
+  dashboardRouter,
+  notificationRouter,
+  reportRouter,
+  whatsappRouter,
+} from './routes/phase7.routes';
 import { receiptRouter } from './routes/receipt.routes';
+import { settlementRouter } from './routes/settlement.routes';
 import { subscriptionRouter } from './routes/subscription.routes';
 import { userRouter } from './routes/user.routes';
 import { sendSuccess } from './utils/apiResponse';
@@ -86,17 +93,22 @@ export function createApp(): Express {
   apiV1.use('/', healthRouter);
   apiV1.use('/auth', authRouter);
   apiV1.use('/campaigns', campaignRouter);
+  apiV1.use('/dashboards', dashboardRouter);
   apiV1.use('/developer', developerRouter);
   apiV1.use('/donation-heads', donationHeadRouter);
   apiV1.use('/donors', donorRouter);
   apiV1.use('/financial-controls', financialControlRouter);
   apiV1.use('/monthly-dues', monthlyDueRouter);
   apiV1.use('/monthly-payments', monthlyPaymentRouter);
+  apiV1.use('/notifications', notificationRouter);
   apiV1.use('/occasional-donations', occasionalDonationRouter);
   apiV1.use('/organizations', organizationRouter);
   apiV1.use('/receipts', receiptRouter);
+  apiV1.use('/reports', reportRouter);
+  apiV1.use('/settlements', settlementRouter);
   apiV1.use('/subscriptions', subscriptionRouter);
   apiV1.use('/users', userRouter);
+  apiV1.use('/whatsapp', whatsappRouter);
 
   app.use('/api/v1', apiV1);
 
