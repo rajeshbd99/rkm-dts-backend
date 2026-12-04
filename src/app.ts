@@ -1,4 +1,5 @@
 import compression from 'compression';
+import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express, { Express, Router } from 'express';
 import helmet from 'helmet';
@@ -9,7 +10,11 @@ import { logger } from './config/logger';
 import { swaggerSpec } from './config/swagger';
 import { correlationIdMiddleware } from './middleware/correlationId';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
+import { authRouter } from './routes/auth.routes';
+import { developerRouter } from './routes/developer.routes';
 import { healthRouter } from './routes/health.routes';
+import { organizationRouter } from './routes/organization.routes';
+import { userRouter } from './routes/user.routes';
 import { sendSuccess } from './utils/apiResponse';
 
 export function createApp(): Express {
@@ -54,6 +59,7 @@ export function createApp(): Express {
     })
   );
   app.use(compression());
+  app.use(cookieParser());
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
@@ -69,6 +75,10 @@ export function createApp(): Express {
     sendSuccess(res, { version: 'v1', service: 'rkm-dts-backend' }, 'RKM DTS API v1');
   });
   apiV1.use('/', healthRouter);
+  apiV1.use('/auth', authRouter);
+  apiV1.use('/developer', developerRouter);
+  apiV1.use('/organizations', organizationRouter);
+  apiV1.use('/users', userRouter);
 
   app.use('/api/v1', apiV1);
 
