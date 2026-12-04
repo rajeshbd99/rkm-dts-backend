@@ -13,14 +13,13 @@ describe('Environment validation (Zod)', () => {
     JWT_ACCESS_SECRET: 'a_very_secure_access_secret_at_least_32_chars',
     JWT_REFRESH_SECRET: 'a_very_secure_refresh_secret_at_least_32_chars',
     FRONTEND_ORIGIN: 'http://localhost:3000',
-    STORAGE_PROVIDER: 'local',
   };
 
   it('parses valid development environment variables', () => {
     const cfg = loadEnv(validEnv);
     expect(cfg.NODE_ENV).toBe('development');
     expect(cfg.PORT).toBe(5000);
-    expect(cfg.STORAGE_PROVIDER).toBe('local');
+    expect(cfg.FRONTEND_ORIGIN).toBe('http://localhost:3000');
   });
 
   it('rejects short JWT secrets', () => {
@@ -32,13 +31,12 @@ describe('Environment validation (Zod)', () => {
     ).toThrow(/JWT_ACCESS_SECRET/);
   });
 
-  it('forbids local storage in production', () => {
+  it('rejects missing MONGODB_URI', () => {
     expect(() =>
       loadEnv({
         ...validEnv,
-        NODE_ENV: 'production',
-        STORAGE_PROVIDER: 'local',
+        MONGODB_URI: '',
       })
-    ).toThrow(/STORAGE_PROVIDER=local is forbidden in production/);
+    ).toThrow(/MONGODB_URI/);
   });
 });

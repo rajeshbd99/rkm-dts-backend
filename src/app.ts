@@ -30,10 +30,26 @@ export function createApp(): Express {
     })
   );
 
+  const allowedOrigins = env.FRONTEND_ORIGIN.split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter((o) => o.length > 0 && o !== '*');
+
   app.use(helmet());
   app.use(
     cors({
-      origin: env.FRONTEND_ORIGIN.split(',').map((o) => o.trim()),
+      origin: (origin, callback) => {
+        // Allow requests with no Origin header (mobile apps, curl, health checks)
+        if (!origin) {
+          callback(null, true);
+          return;
+        }
+        const normalizedOrigin = origin.replace(/\/+$/, '');
+        if (allowedOrigins.includes(normalizedOrigin)) {
+          callback(null, true);
+          return;
+        }
+        callback(null, false);
+      },
       credentials: true,
     })
   );

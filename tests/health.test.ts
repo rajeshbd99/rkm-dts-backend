@@ -62,4 +62,16 @@ describe('Health and Readiness endpoints', () => {
     expect(res.body.success).toBe(false);
     expect(res.body.code).toBe('ROUTE_NOT_FOUND');
   });
+
+  it('CORS allows configured origin and rejects arbitrary origin', async () => {
+    const allowedRes = await request(app)
+      .get('/health')
+      .set('Origin', 'http://localhost:3000');
+    expect(allowedRes.headers['access-control-allow-origin']).toBe('http://localhost:3000');
+
+    const blockedRes = await request(app)
+      .get('/health')
+      .set('Origin', 'https://evil.example.com');
+    expect(blockedRes.headers['access-control-allow-origin']).toBeUndefined();
+  });
 });

@@ -16,8 +16,8 @@ async function bootstrap(): Promise<void> {
   }
 
   const app = createApp();
-  const server: http.Server = app.listen(env.PORT, () => {
-    logger.info({ port: env.PORT }, 'RKM DTS Backend server started');
+  const server: http.Server = app.listen(env.PORT, '0.0.0.0', () => {
+    logger.info({ host: '0.0.0.0', port: env.PORT }, 'RKM DTS Backend server started');
   });
 
   const shutdown = async (signal: string): Promise<void> => {

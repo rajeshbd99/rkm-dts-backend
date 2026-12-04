@@ -11,6 +11,20 @@ export interface DatabaseStatus {
 
 export async function connectDatabase(uri: string = env.MONGODB_URI): Promise<void> {
   mongoose.set('strictQuery', true);
+
+  mongoose.connection.on('error', (err: Error) => {
+    // Log error message only; never log connection URI or credentials
+    logger.error({ message: err.message }, 'MongoDB runtime connection error');
+  });
+
+  mongoose.connection.on('disconnected', () => {
+    logger.warn('MongoDB connection disconnected');
+  });
+
+  mongoose.connection.on('reconnected', () => {
+    logger.info('MongoDB connection reconnected');
+  });
+
   await mongoose.connect(uri, {
     maxPoolSize: 20,
     minPoolSize: 2,

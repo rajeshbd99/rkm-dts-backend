@@ -13,13 +13,6 @@ const envSchema = z.object({
   JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
   FRONTEND_ORIGIN: z.string().default('http://localhost:3000'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
-  STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
-  LOCAL_STORAGE_PATH: z.string().default('./storage'),
-  S3_BUCKET: z.string().optional(),
-  S3_REGION: z.string().optional(),
-  S3_ENDPOINT: z.string().optional(),
-  S3_ACCESS_KEY_ID: z.string().optional(),
-  S3_SECRET_ACCESS_KEY: z.string().optional(),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;
@@ -33,18 +26,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): EnvConfig {
     throw new Error(`Invalid environment configuration: ${formatted}`);
   }
 
-  const data = parsed.data;
-  if (data.NODE_ENV === 'production' && data.STORAGE_PROVIDER === 'local') {
-    throw new Error('Invalid environment configuration: STORAGE_PROVIDER=local is forbidden in production');
-  }
-  if (
-    data.STORAGE_PROVIDER === 's3' &&
-    (!data.S3_BUCKET || !data.S3_REGION || !data.S3_ACCESS_KEY_ID || !data.S3_SECRET_ACCESS_KEY)
-  ) {
-    throw new Error('Invalid environment configuration: S3 credentials and bucket are required when STORAGE_PROVIDER=s3');
-  }
-
-  return data;
+  return parsed.data;
 }
 
 export const env: EnvConfig = loadEnv();
