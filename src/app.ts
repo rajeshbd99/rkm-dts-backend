@@ -11,10 +11,14 @@ import { swaggerSpec } from './config/swagger';
 import { correlationIdMiddleware } from './middleware/correlationId';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import { authRouter } from './routes/auth.routes';
+import { campaignRouter } from './routes/campaign.routes';
 import { developerRouter } from './routes/developer.routes';
+import { donationHeadRouter } from './routes/donationHead.routes';
 import { donorRouter } from './routes/donor.routes';
 import { healthRouter } from './routes/health.routes';
+import { occasionalDonationRouter } from './routes/occasionalDonation.routes';
 import { organizationRouter } from './routes/organization.routes';
+import { receiptRouter } from './routes/receipt.routes';
 import { userRouter } from './routes/user.routes';
 import { sendSuccess } from './utils/apiResponse';
 
@@ -77,9 +81,13 @@ export function createApp(): Express {
   });
   apiV1.use('/', healthRouter);
   apiV1.use('/auth', authRouter);
+  apiV1.use('/campaigns', campaignRouter);
   apiV1.use('/developer', developerRouter);
+  apiV1.use('/donation-heads', donationHeadRouter);
   apiV1.use('/donors', donorRouter);
+  apiV1.use('/occasional-donations', occasionalDonationRouter);
   apiV1.use('/organizations', organizationRouter);
+  apiV1.use('/receipts', receiptRouter);
   apiV1.use('/users', userRouter);
 
   app.use('/api/v1', apiV1);
