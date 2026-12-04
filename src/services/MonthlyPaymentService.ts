@@ -53,6 +53,7 @@ import {
   listMonthlyPaymentsQuerySchema,
   previewMonthlyPaymentSchema,
 } from '../validators/monthly.validator';
+import { AssignmentService } from './AssignmentService';
 import { AuditLogService } from './AuditLogService';
 import { resolveEffectiveAmountPaisa } from './DueGenerationService';
 import { PeriodLockService } from './PeriodLockService';
@@ -452,6 +453,13 @@ export class MonthlyPaymentService {
               'Active donor not found in this organization'
             );
           }
+
+          await AssignmentService.assertModeratorDonorAccess(
+            orgId,
+            actorUid,
+            actorRole,
+            donor
+          );
 
           if (input.advanceMonthsCount > 0) {
             await this.generateAdvanceDuesInSession(

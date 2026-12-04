@@ -45,10 +45,13 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
   const app = createApp();
 
   let admin1Token: string;
+  let admin1Reauth: string;
   let admin2Token: string;
+  let admin2Reauth: string;
   let modToken: string;
   let accToken: string;
   let adminBToken: string;
+  let adminBReauth: string;
   let orgAId: string;
   let orgBId: string;
   let donorAId: string;
@@ -241,6 +244,25 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
         .post('/api/v1/auth/login')
         .send({ email: 'adminb@rkm.org', password: 'Password123!' })
     ).body.data.accessToken;
+
+    admin1Reauth = (
+      await request(app)
+        .post('/api/v1/auth/reauth')
+        .set('Authorization', `Bearer ${admin1Token}`)
+        .send({ password: 'Password123!' })
+    ).body.data.reauthToken;
+    admin2Reauth = (
+      await request(app)
+        .post('/api/v1/auth/reauth')
+        .set('Authorization', `Bearer ${admin2Token}`)
+        .send({ password: 'Password123!' })
+    ).body.data.reauthToken;
+    adminBReauth = (
+      await request(app)
+        .post('/api/v1/auth/reauth')
+        .set('Authorization', `Bearer ${adminBToken}`)
+        .send({ password: 'Password123!' })
+    ).body.data.reauthToken;
   });
 
   it('1. Waivers: enforces Admin RBAC, outstanding limit, idempotency (200 replay & 409 mismatch)', async () => {
@@ -443,6 +465,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
       request(app)
         .post(`/api/v1/financial-controls/reversals/${paymentId}`)
         .set('Authorization', `Bearer ${admin1Token}`)
+        .set('x-reauth-token', admin1Reauth)
         .set('x-organization-id', orgAId)
         .send({
           idempotencyKey: 'rev-key-A',
@@ -451,6 +474,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
       request(app)
         .post(`/api/v1/financial-controls/reversals/${paymentId}`)
         .set('Authorization', `Bearer ${admin2Token}`)
+        .set('x-reauth-token', admin2Reauth)
         .set('x-organization-id', orgAId)
         .send({
           idempotencyKey: 'rev-key-B',
@@ -514,6 +538,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
     const crossReopen = await request(app)
       .post(`/api/v1/financial-controls/periods/${lockId}/reopen`)
       .set('Authorization', `Bearer ${adminBToken}`)
+      .set('x-reauth-token', adminBReauth)
       .set('x-organization-id', orgBId)
       .send({ idempotencyKey: 'reopen-cross-01', reason: 'Cross-org attempt' });
     expect(crossReopen.status).toBe(404);
@@ -530,6 +555,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
     const reopenRes = await request(app)
       .post(`/api/v1/financial-controls/periods/${lockId}/reopen`)
       .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-reauth-token', admin1Reauth)
       .set('x-organization-id', orgAId)
       .send({
         idempotencyKey: 'reopen-jan-001',
@@ -619,6 +645,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
     const blockedRevP1 = await request(app)
       .post(`/api/v1/financial-controls/reversals/${p1Id}`)
       .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-reauth-token', admin1Reauth)
       .set('x-organization-id', orgAId)
       .send({
         idempotencyKey: 'rev-p1-blocked',
@@ -630,6 +657,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
     const revP2 = await request(app)
       .post(`/api/v1/financial-controls/reversals/${p2Id}`)
       .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-reauth-token', admin1Reauth)
       .set('x-organization-id', orgAId)
       .send({
         idempotencyKey: 'rev-p2-ok',
@@ -641,6 +669,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
     const revP1 = await request(app)
       .post(`/api/v1/financial-controls/reversals/${p1Id}`)
       .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-reauth-token', admin1Reauth)
       .set('x-organization-id', orgAId)
       .send({
         idempotencyKey: 'rev-p1-ok',
@@ -673,6 +702,7 @@ describe('Phase 6: Financial Controls (Waivers, Corrections, Reversals, Period L
     const revOcc = await request(app)
       .post(`/api/v1/financial-controls/reversals/${occPayId}`)
       .set('Authorization', `Bearer ${admin1Token}`)
+      .set('x-reauth-token', admin1Reauth)
       .set('x-organization-id', orgAId)
       .send({
         idempotencyKey: 'rev-occ-001',

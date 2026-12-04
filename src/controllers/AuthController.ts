@@ -1,6 +1,10 @@
+import bcrypt from 'bcryptjs';
 import { Request, Response, NextFunction } from 'express';
+import { z } from 'zod';
 import { env } from '../config/env';
 import { UnauthorizedError } from '../errors/AppError';
+import { issueStepUpToken } from '../middleware/security';
+import { UserModel } from '../models/User.model';
 import {
   CSRF_COOKIE_NAME,
   generateCsrfToken,
@@ -133,6 +137,35 @@ export class AuthController {
       }
       const result = await AuthService.getMe(req.authUser.id);
       sendSuccess(res, result, 'Current user retrieved');
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async reauth(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.authUser) {
+        throw new UnauthorizedError();
+      }
+      const { password } = z
+        .object({ password: z.string().min(1) })
+        .parse(req.body);
+      const user = await UserModel.findById(req.authUser.id)
+        .select('+passwordHash')
+        .exec();
+      if (!user) {
+        throw new UnauthorizedError();
+      }
+      const valid = await bcrypt.compare(password, user.passwordHash);
+      if (!valid) {
+        throw new UnauthorizedError('Invalid password for re-authentication');
+      }
+      const reauthToken = issueStepUpToken(req.authUser.id);
+      sendSuccess(
+        res,
+        { reauthToken, expiresInSeconds: 300 },
+        'Step-up re-authentication successful'
+      );
     } catch (err) {
       next(err);
     }

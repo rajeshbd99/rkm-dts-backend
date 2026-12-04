@@ -43,6 +43,7 @@ describe('Phase 7: Reports, Dashboards, Notifications, WhatsApp & Settlements', 
 
   let devToken: string;
   let adminToken: string;
+  let adminReauth: string;
   let modToken: string;
   let modId: string;
   let accToken: string;
@@ -244,6 +245,12 @@ describe('Phase 7: Reports, Dashboards, Notifications, WhatsApp & Settlements', 
         .post('/api/v1/auth/login')
         .send({ email: 'adminb@rkm.org', password: 'Password123!' })
     ).body.data.accessToken;
+    adminReauth = (
+      await request(app)
+        .post('/api/v1/auth/reauth')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ password: 'Password123!' })
+    ).body.data.reauthToken;
   });
 
   it('1. Settlements: computes discrepancy, prevents duplicate/concurrent claims, enforces RBAC & immutability, and releases on reject', async () => {
@@ -623,6 +630,7 @@ describe('Phase 7: Reports, Dashboards, Notifications, WhatsApp & Settlements', 
     const revSettled = await request(app)
       .post(`/api/v1/financial-controls/reversals/${paymentId}`)
       .set('Authorization', `Bearer ${adminToken}`)
+      .set('x-reauth-token', adminReauth)
       .set('x-organization-id', orgAId)
       .send({
         idempotencyKey: 'rev-settled-pay-1',

@@ -37,6 +37,7 @@ import {
   createOccasionalDonationSchema,
   listOccasionalDonationsQuerySchema,
 } from '../validators/donation.validator';
+import { AssignmentService } from './AssignmentService';
 import { AuditLogService } from './AuditLogService';
 import { PeriodLockService } from './PeriodLockService';
 
@@ -160,6 +161,12 @@ export class OccasionalDonationService {
       if (!donor) {
         throw new NotFoundError('Donor not found in this organization');
       }
+      await AssignmentService.assertModeratorDonorAccess(
+        orgId,
+        actorUid,
+        actorRole,
+        donor
+      );
     }
 
     const org = await OrganizationModel.findById(orgId).lean().exec();

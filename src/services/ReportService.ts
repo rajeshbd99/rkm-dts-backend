@@ -15,6 +15,7 @@ import { SettlementModel } from '../models/Settlement.model';
 import { WaiverModel } from '../models/Waiver.model';
 import { toDhakaParts } from '../utils/bdCalendar';
 import { paisaToBdtString } from '../utils/money';
+import { sanitizeSpreadsheetRow } from '../utils/spreadsheet';
 import { reportQuerySchema } from '../validators/phase7.validator';
 
 type ReportQuery = z.infer<typeof reportQuerySchema>;
@@ -298,8 +299,9 @@ export class ReportService {
     const baseName = `rkm-dts-${query.reportType.toLowerCase()}`;
 
     if (format === 'csv' || format === 'xlsx') {
+      const safeRows = report.rows.map(sanitizeSpreadsheetRow);
       const ws = XLSX.utils.json_to_sheet(
-        report.rows.length > 0 ? report.rows : [{ message: 'No data' }]
+        safeRows.length > 0 ? safeRows : [{ message: 'No data' }]
       );
       if (format === 'csv') {
         const csv = XLSX.utils.sheet_to_csv(ws);

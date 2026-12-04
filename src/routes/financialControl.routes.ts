@@ -7,6 +7,7 @@ import {
   requireOrgContext,
   requirePermission,
 } from '../middleware/auth';
+import { requireStepUpAuth } from '../middleware/security';
 
 export const financialControlRouter = Router();
 
@@ -55,6 +56,7 @@ financialControlRouter.get(
 financialControlRouter.post(
   '/reversals/:paymentId',
   requirePermission(Permission.REVERSAL_APPROVE),
+  requireStepUpAuth,
   FinancialControlController.reversePayment
 );
 
@@ -72,5 +74,6 @@ financialControlRouter.post(
 financialControlRouter.post(
   '/periods/:lockId/reopen',
   requirePermission(Permission.PERIOD_LOCK_MANAGE),
+  requireStepUpAuth,
   FinancialControlController.reopenPeriod
 );

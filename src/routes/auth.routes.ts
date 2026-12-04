@@ -23,3 +23,4 @@ authRouter.post('/login', authLimiter, AuthController.login);
 authRouter.post('/refresh', authLimiter, verifyCsrfForCookieRefresh, AuthController.refresh);
 authRouter.post('/logout', verifyCsrfForCookieRefresh, AuthController.logout);
 authRouter.get('/me', authenticate, AuthController.me);
+authRouter.post('/reauth', authLimiter, authenticate, AuthController.reauth);
