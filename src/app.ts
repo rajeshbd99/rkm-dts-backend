@@ -15,6 +15,7 @@ import { campaignRouter } from './routes/campaign.routes';
 import { developerRouter } from './routes/developer.routes';
 import { donationHeadRouter } from './routes/donationHead.routes';
 import { donorRouter } from './routes/donor.routes';
+import { financialControlRouter } from './routes/financialControl.routes';
 import { healthRouter } from './routes/health.routes';
 import { monthlyDueRouter } from './routes/monthlyDue.routes';
 import { monthlyPaymentRouter } from './routes/monthlyPayment.routes';
@@ -88,6 +89,7 @@ export function createApp(): Express {
   apiV1.use('/developer', developerRouter);
   apiV1.use('/donation-heads', donationHeadRouter);
   apiV1.use('/donors', donorRouter);
+  apiV1.use('/financial-controls', financialControlRouter);
   apiV1.use('/monthly-dues', monthlyDueRouter);
   apiV1.use('/monthly-payments', monthlyPaymentRouter);
   apiV1.use('/occasional-donations', occasionalDonationRouter);

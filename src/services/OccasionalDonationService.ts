@@ -27,6 +27,7 @@ import {
   paisaToBengaliWords,
   paisaToEnglishWords,
 } from '../utils/bengaliWords';
+import { computeRequestHash } from '../utils/idempotency';
 import {
   assertPositivePaisa,
   bdtToPaisa,
@@ -37,6 +38,7 @@ import {
   listOccasionalDonationsQuerySchema,
 } from '../validators/donation.validator';
 import { AuditLogService } from './AuditLogService';
+import { PeriodLockService } from './PeriodLockService';
 
 type CreateDonationInput = z.infer<typeof createOccasionalDonationSchema>;
 type ListDonationsQuery = z.infer<typeof listOccasionalDonationsQuerySchema>;
@@ -51,6 +53,24 @@ export class OccasionalDonationService {
     correlationId?: string,
     simulatePostReceiptFailure = false
   ) {
+    const amountPaisa = bdtToPaisa(input.amountBdt);
+    assertPositivePaisa(amountPaisa, 'Donation amount');
+
+    const transactionDate = input.transactionDate ?? new Date();
+
+    const requestHash = computeRequestHash({
+      operation: 'OCCASIONAL_DONATION',
+      orgId: orgId.toString(),
+      donorId: input.donorId ?? null,
+      isAnonymous: Boolean(input.isAnonymous),
+      walkInDonorName: input.walkInDonorName ?? null,
+      donationHeadId: input.donationHeadId,
+      campaignId: input.campaignId ?? null,
+      amountPaisa,
+      paymentMethod: input.paymentMethod,
+      transactionReference: input.transactionReference ?? null,
+    });
+
     // 1. Scoped idempotency check
     const existingPayment = await PaymentModel.findOne({
       orgId,
@@ -60,6 +80,12 @@ export class OccasionalDonationService {
       .exec();
 
     if (existingPayment) {
+      if (existingPayment.requestHash && existingPayment.requestHash !== requestHash) {
+        throw new ConflictError(
+          'Idempotency key already used with a different donation payload',
+          'IDEMPOTENCY_CONFLICT'
+        );
+      }
       const existingReceipt = await ReceiptModel.findOne({
         orgId,
         paymentId: existingPayment._id,
@@ -72,11 +98,6 @@ export class OccasionalDonationService {
         idempotentReplay: true,
       };
     }
-
-    const amountPaisa = bdtToPaisa(input.amountBdt);
-    assertPositivePaisa(amountPaisa, 'Donation amount');
-
-    const transactionDate = input.transactionDate ?? new Date();
 
     // 2. Period-lock check
     const lockedPeriod = await PeriodLockModel.findOne({
@@ -165,6 +186,7 @@ export class OccasionalDonationService {
 
     try {
       await session.withTransaction(async () => {
+        await PeriodLockService.assertPeriodOpen(orgId, transactionDate, session);
         const now = new Date();
         const year = now.getUTCFullYear();
         const series = org.receiptSettings?.occasionalSeries || 'OD';
@@ -195,6 +217,7 @@ export class OccasionalDonationService {
               collectorId,
               status: PaymentStatus.FINALIZED,
               idempotencyKey: input.idempotencyKey,
+              requestHash,
               notes: input.notes ?? undefined,
               createdBy: new Types.ObjectId(actorUid),
               finalizedAt: now,
@@ -309,6 +332,12 @@ export class OccasionalDonationService {
           .lean()
           .exec();
         if (replay) {
+          if (replay.requestHash && replay.requestHash !== requestHash) {
+            throw new ConflictError(
+              'Idempotency key already used with a different donation payload',
+              'IDEMPOTENCY_CONFLICT'
+            );
+          }
           const replayReceipt = await ReceiptModel.findOne({
             orgId,
             paymentId: replay._id,

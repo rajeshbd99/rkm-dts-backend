@@ -55,6 +55,7 @@ import {
 } from '../validators/monthly.validator';
 import { AuditLogService } from './AuditLogService';
 import { resolveEffectiveAmountPaisa } from './DueGenerationService';
+import { PeriodLockService } from './PeriodLockService';
 
 type PreviewInput = z.infer<typeof previewMonthlyPaymentSchema>;
 type CreateMonthlyPaymentInput = z.infer<typeof createMonthlyPaymentSchema>;
@@ -433,6 +434,11 @@ export class MonthlyPaymentService {
 
       await session.withTransaction(
         async () => {
+          await PeriodLockService.assertPeriodOpen(
+            orgId,
+            transactionDate,
+            session
+          );
           const donor = await DonorModel.findOne({
             _id: new Types.ObjectId(input.donorId),
             orgId,
@@ -880,6 +886,11 @@ export class MonthlyPaymentService {
 
       await session.withTransaction(
         async () => {
+          await PeriodLockService.assertPeriodOpen(
+            orgId,
+            new Date(),
+            session
+          );
           const donor = await DonorModel.findOne({
             _id: new Types.ObjectId(input.donorId),
             orgId,
