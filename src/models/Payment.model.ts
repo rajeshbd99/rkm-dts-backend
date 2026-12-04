@@ -29,6 +29,8 @@ export interface IPayment extends Document {
   campaignId?: Types.ObjectId | null;
   transactionDate: Date;
   amountPaisa: number;
+  creditAppliedPaisa: number;
+  excessCreditPaisa: number;
   paymentMethod: PaymentMethod;
   isCash: boolean;
   transactionReference?: string;
@@ -88,6 +90,18 @@ const paymentSchema = new Schema<IPayment>(
       type: Number,
       required: true,
       min: 1,
+    },
+    creditAppliedPaisa: {
+      type: Number,
+      default: 0,
+      min: 0,
+      required: true,
+    },
+    excessCreditPaisa: {
+      type: Number,
+      default: 0,
+      min: 0,
+      required: true,
     },
     paymentMethod: {
       type: String,

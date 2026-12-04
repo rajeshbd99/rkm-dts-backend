@@ -3,6 +3,7 @@ import { createApp } from './app';
 import { checkReplicaSetSupport, connectDatabase, disconnectDatabase } from './config/database';
 import { env } from './config/env';
 import { logger } from './config/logger';
+import { DueGenerationService } from './services/DueGenerationService';
 
 async function bootstrap(): Promise<void> {
   await connectDatabase();
@@ -18,6 +19,15 @@ async function bootstrap(): Promise<void> {
   const app = createApp();
   const server: http.Server = app.listen(env.PORT, '0.0.0.0', () => {
     logger.info({ host: '0.0.0.0', port: env.PORT }, 'RKM DTS Backend server started');
+    if (rsStatus.supported) {
+      DueGenerationService.runCatchUpAllActiveOrgs()
+        .then((results) => {
+          logger.info({ orgCount: results.length }, 'Startup monthly due catch-up completed');
+        })
+        .catch((err) => {
+          logger.error({ err }, 'Startup monthly due catch-up failed');
+        });
+    }
   });
 
   const shutdown = async (signal: string): Promise<void> => {

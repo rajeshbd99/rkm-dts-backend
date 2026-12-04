@@ -27,6 +27,7 @@ export interface IDonor extends Document {
   status: DonorStatus;
   assignedCollectorId?: Types.ObjectId | null;
   hasFinancialHistory: boolean;
+  creditBalancePaisa: number;
   mergedIntoDonorId?: Types.ObjectId | null;
   mergedAt?: Date | null;
   mergedBy?: Types.ObjectId | null;
@@ -143,6 +144,12 @@ const donorSchema = new Schema<IDonor>(
     hasFinancialHistory: {
       type: Boolean,
       default: false,
+      required: true,
+    },
+    creditBalancePaisa: {
+      type: Number,
+      default: 0,
+      min: 0,
       required: true,
     },
     mergedIntoDonorId: {

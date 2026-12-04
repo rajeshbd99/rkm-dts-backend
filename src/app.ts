@@ -16,9 +16,12 @@ import { developerRouter } from './routes/developer.routes';
 import { donationHeadRouter } from './routes/donationHead.routes';
 import { donorRouter } from './routes/donor.routes';
 import { healthRouter } from './routes/health.routes';
+import { monthlyDueRouter } from './routes/monthlyDue.routes';
+import { monthlyPaymentRouter } from './routes/monthlyPayment.routes';
 import { occasionalDonationRouter } from './routes/occasionalDonation.routes';
 import { organizationRouter } from './routes/organization.routes';
 import { receiptRouter } from './routes/receipt.routes';
+import { subscriptionRouter } from './routes/subscription.routes';
 import { userRouter } from './routes/user.routes';
 import { sendSuccess } from './utils/apiResponse';
 
@@ -85,9 +88,12 @@ export function createApp(): Express {
   apiV1.use('/developer', developerRouter);
   apiV1.use('/donation-heads', donationHeadRouter);
   apiV1.use('/donors', donorRouter);
+  apiV1.use('/monthly-dues', monthlyDueRouter);
+  apiV1.use('/monthly-payments', monthlyPaymentRouter);
   apiV1.use('/occasional-donations', occasionalDonationRouter);
   apiV1.use('/organizations', organizationRouter);
   apiV1.use('/receipts', receiptRouter);
+  apiV1.use('/subscriptions', subscriptionRouter);
   apiV1.use('/users', userRouter);
 
   app.use('/api/v1', apiV1);

@@ -34,6 +34,9 @@ export interface IReceipt extends Document {
     headNameEn?: string;
     campaignNameBn?: string | null;
     campaignNameEn?: string | null;
+    monthsCovered?: string[];
+    creditAppliedPaisa?: number;
+    excessCreditPaisa?: number;
     paymentMethod: string;
     isCash: boolean;
     transactionReference?: string | null;

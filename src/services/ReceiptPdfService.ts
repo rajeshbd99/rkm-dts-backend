@@ -175,6 +175,16 @@ export class ReceiptPdfService {
         writeLine(isBn ? 'প্রচারণা' : 'Campaign', camp);
       }
 
+      if (
+        receipt.donationSnapshot.monthsCovered &&
+        receipt.donationSnapshot.monthsCovered.length > 0
+      ) {
+        writeLine(
+          isBn ? 'মাসসমূহ' : 'Months Covered',
+          receipt.donationSnapshot.monthsCovered.join(', ')
+        );
+      }
+
       writeLine(
         isBn ? 'পরিশোধের মাধ্যম' : 'Payment Method',
         receipt.donationSnapshot.paymentMethod
