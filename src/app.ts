@@ -12,6 +12,7 @@ import { correlationIdMiddleware } from './middleware/correlationId';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import { authRouter } from './routes/auth.routes';
 import { developerRouter } from './routes/developer.routes';
+import { donorRouter } from './routes/donor.routes';
 import { healthRouter } from './routes/health.routes';
 import { organizationRouter } from './routes/organization.routes';
 import { userRouter } from './routes/user.routes';
@@ -77,6 +78,7 @@ export function createApp(): Express {
   apiV1.use('/', healthRouter);
   apiV1.use('/auth', authRouter);
   apiV1.use('/developer', developerRouter);
+  apiV1.use('/donors', donorRouter);
   apiV1.use('/organizations', organizationRouter);
   apiV1.use('/users', userRouter);
 
