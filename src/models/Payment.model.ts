@@ -38,6 +38,7 @@ export interface IPayment extends Document {
   status: PaymentStatus;
   receiptId?: Types.ObjectId;
   idempotencyKey: string;
+  requestHash?: string;
   notes?: string;
   createdBy: Types.ObjectId;
   finalizedAt: Date;
@@ -135,6 +136,11 @@ const paymentSchema = new Schema<IPayment>(
     idempotencyKey: {
       type: String,
       required: true,
+      trim: true,
+      maxlength: 128,
+    },
+    requestHash: {
+      type: String,
       trim: true,
       maxlength: 128,
     },

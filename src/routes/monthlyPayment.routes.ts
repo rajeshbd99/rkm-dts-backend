@@ -36,3 +36,8 @@ monthlyPaymentRouter.get(
   requirePermission(Permission.DONOR_READ),
   MonthlyPaymentController.creditSummary
 );
+monthlyPaymentRouter.get(
+  '/credit/:donorId/reconcile',
+  requirePermission(Permission.DONOR_READ),
+  MonthlyPaymentController.reconcileCredit
+);

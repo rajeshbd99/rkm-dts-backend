@@ -74,6 +74,18 @@ export class MonthlyPaymentController {
     }
   }
 
+  static async reconcileCredit(req: Request, res: Response, next: NextFunction) {
+    try {
+      const data = await MonthlyPaymentService.reconcileDonorCreditBalance(
+        req.orgContext!.orgId,
+        String(req.params.donorId)
+      );
+      return sendSuccess(res, data, 'Donor credit reconciliation completed');
+    } catch (err) {
+      return next(err);
+    }
+  }
+
   static async list(req: Request, res: Response, next: NextFunction) {
     try {
       const query = listMonthlyPaymentsQuerySchema.parse(req.query);

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import mongoose, { ClientSession, Types } from 'mongoose';
 import { z } from 'zod';
 import {
@@ -316,6 +317,43 @@ export class MonthlyPaymentService {
     correlationId?: string,
     simulatePostAllocationFailure = false
   ) {
+    if (!Types.ObjectId.isValid(input.donorId)) {
+      throw new ValidationError('Invalid donorId');
+    }
+
+    let amountPaisa: number;
+    try {
+      amountPaisa = bdtToPaisa(input.amountBdt);
+      assertPositivePaisa(amountPaisa, 'Monthly payment amount');
+    } catch (err) {
+      throw new ValidationError(
+        err instanceof Error ? err.message : 'Invalid payment amount'
+      );
+    }
+
+    const org = await OrganizationModel.findById(orgId).lean().exec();
+    if (!org) throw new NotFoundError('Organization not found');
+
+    const shouldApplyCredit =
+      input.applyCredit ?? org.featureFlags?.autoApplyDonorCredit ?? true;
+
+    const requestHash = crypto
+      .createHash('sha256')
+      .update(
+        JSON.stringify({
+          operation: 'MONTHLY_PAYMENT',
+          orgId: orgId.toString(),
+          donorId: input.donorId,
+          subscriptionId: input.subscriptionId ?? null,
+          amountPaisa,
+          paymentMethod: input.paymentMethod,
+          transactionReference: input.transactionReference ?? null,
+          applyCredit: shouldApplyCredit,
+          advanceMonthsCount: input.advanceMonthsCount,
+        })
+      )
+      .digest('hex');
+
     // 1. Scoped idempotency check
     const existingPayment = await PaymentModel.findOne({
       orgId,
@@ -325,6 +363,12 @@ export class MonthlyPaymentService {
       .exec();
 
     if (existingPayment) {
+      if (existingPayment.requestHash && existingPayment.requestHash !== requestHash) {
+        throw new ConflictError(
+          'Idempotency key already used with a different payment payload',
+          'IDEMPOTENCY_CONFLICT'
+        );
+      }
       const existingReceipt = await ReceiptModel.findOne({
         orgId,
         paymentId: existingPayment._id,
@@ -346,20 +390,6 @@ export class MonthlyPaymentService {
       };
     }
 
-    if (!Types.ObjectId.isValid(input.donorId)) {
-      throw new ValidationError('Invalid donorId');
-    }
-
-    let amountPaisa: number;
-    try {
-      amountPaisa = bdtToPaisa(input.amountBdt);
-      assertPositivePaisa(amountPaisa, 'Monthly payment amount');
-    } catch (err) {
-      throw new ValidationError(
-        err instanceof Error ? err.message : 'Invalid payment amount'
-      );
-    }
-
     const transactionDate = input.transactionDate ?? new Date();
 
     // 2. Period-lock check
@@ -378,9 +408,6 @@ export class MonthlyPaymentService {
       );
     }
 
-    const org = await OrganizationModel.findById(orgId).lean().exec();
-    if (!org) throw new NotFoundError('Organization not found');
-
     let collectorId = new Types.ObjectId(actorUid);
     let collectorName = actorName;
     if (input.collectorId) {
@@ -394,9 +421,6 @@ export class MonthlyPaymentService {
       collectorId = collectorUser._id;
       collectorName = collectorUser.name;
     }
-
-    const shouldApplyCredit =
-      input.applyCredit ?? org.featureFlags?.autoApplyDonorCredit ?? true;
 
     const session = await mongoose.startSession();
     try {
@@ -729,6 +753,7 @@ export class MonthlyPaymentService {
                 status: PaymentStatus.FINALIZED,
                 receiptId: receiptDoc._id,
                 idempotencyKey: input.idempotencyKey,
+                requestHash,
                 notes: input.notes,
                 createdBy: new Types.ObjectId(actorUid),
                 finalizedAt: now,
@@ -736,6 +761,22 @@ export class MonthlyPaymentService {
             ],
             { session }
           );
+
+          await AuditLogService.record({
+            orgId,
+            actorUid,
+            actorRole,
+            action: 'MONTHLY_PAYMENT_FINALIZED',
+            entityType: 'Payment',
+            entityId: String(paymentDoc._id),
+            afterSnapshot: {
+              amountPaisa,
+              paymentMethod: input.paymentMethod,
+              receiptNumber: receiptDoc.receiptNumber,
+            },
+            correlationId,
+            session,
+          });
 
           if (simulatePostAllocationFailure) {
             throw new Error('SIMULATED_MONTHLY_PAYMENT_ROLLBACK');
@@ -754,30 +795,44 @@ export class MonthlyPaymentService {
         }
       );
 
-      if (result) {
-        const finalized = result as {
-          payment: { _id: unknown };
-          receipt: { receiptNumber: string };
-          allocations: unknown[];
-          idempotentReplay: boolean;
-        };
-        await AuditLogService.record({
-          orgId,
-          actorUid,
-          actorRole,
-          action: 'MONTHLY_PAYMENT_FINALIZED',
-          entityType: 'Payment',
-          entityId: String(finalized.payment._id),
-          afterSnapshot: {
-            amountPaisa,
-            paymentMethod: input.paymentMethod,
-            receiptNumber: finalized.receipt.receiptNumber,
-          },
-          correlationId,
-        });
-      }
-
       return result!;
+    } catch (err: unknown) {
+      const mongoErr = err as { code?: number };
+      if (mongoErr.code === 11000) {
+        const racedPayment = await PaymentModel.findOne({
+          orgId,
+          idempotencyKey: input.idempotencyKey,
+        })
+          .lean()
+          .exec();
+        if (racedPayment) {
+          if (racedPayment.requestHash && racedPayment.requestHash !== requestHash) {
+            throw new ConflictError(
+              'Idempotency key already used with a different payment payload',
+              'IDEMPOTENCY_CONFLICT'
+            );
+          }
+          const racedReceipt = await ReceiptModel.findOne({
+            orgId,
+            paymentId: racedPayment._id,
+          })
+            .lean()
+            .exec();
+          const racedAllocations = await PaymentAllocationModel.find({
+            orgId,
+            paymentId: racedPayment._id,
+          })
+            .lean()
+            .exec();
+          return {
+            payment: racedPayment,
+            receipt: racedReceipt,
+            allocations: racedAllocations,
+            idempotentReplay: true,
+          };
+        }
+      }
+      throw err;
     } finally {
       await session.endSession();
     }
@@ -947,23 +1002,24 @@ export class MonthlyPaymentService {
             cursor -= alloc;
             appliedPaisa += alloc;
           }
+
+          await AuditLogService.record({
+            orgId,
+            actorUid,
+            actorRole,
+            action: 'DONOR_CREDIT_APPLIED',
+            entityType: 'Donor',
+            entityId: input.donorId,
+            afterSnapshot: { appliedPaisa, remainingCreditBalancePaisa },
+            correlationId,
+            session,
+          });
         },
         {
           readConcern: { level: 'snapshot' },
           writeConcern: { w: 'majority' },
         }
       );
-
-      await AuditLogService.record({
-        orgId,
-        actorUid,
-        actorRole,
-        action: 'DONOR_CREDIT_APPLIED',
-        entityType: 'Donor',
-        entityId: input.donorId,
-        afterSnapshot: { appliedPaisa, remainingCreditBalancePaisa },
-        correlationId,
-      });
 
       return {
         appliedPaisa,
@@ -999,10 +1055,32 @@ export class MonthlyPaymentService {
       .lean()
       .exec();
 
+    const ledgerDerivedBalancePaisa = ledger.reduce(
+      (sum, entry) => sum + entry.signedAmountPaisa,
+      0
+    );
+
     return {
       donor,
       creditBalancePaisa: donor.creditBalancePaisa,
+      ledgerDerivedBalancePaisa,
+      isReconciled: donor.creditBalancePaisa === ledgerDerivedBalancePaisa,
       ledger,
+    };
+  }
+
+  static async reconcileDonorCreditBalance(
+    orgId: Types.ObjectId,
+    donorId: string
+  ) {
+    const summary = await this.getDonorCreditSummary(orgId, donorId);
+    return {
+      donorId,
+      cachedBalancePaisa: summary.creditBalancePaisa,
+      ledgerDerivedBalancePaisa: summary.ledgerDerivedBalancePaisa,
+      discrepancyPaisa:
+        summary.creditBalancePaisa - summary.ledgerDerivedBalancePaisa,
+      isReconciled: summary.isReconciled,
     };
   }
 

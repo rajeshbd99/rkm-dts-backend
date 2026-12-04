@@ -575,6 +575,9 @@ describe('Phase 5: Monthly Donations, Subscriptions, Due Generation & Credit Led
     expect(await PaymentModel.countDocuments({ orgId: orgAId })).toBe(0);
     expect(await PaymentAllocationModel.countDocuments({ orgId: orgAId })).toBe(0);
     expect(await ReceiptModel.countDocuments({ orgId: orgAId })).toBe(0);
+    expect(
+      await AuditLogModel.countDocuments({ orgId: orgAId, entityType: 'Payment' })
+    ).toBe(0);
 
     const janDue = await MonthlyDueModel.findOne({
       orgId: orgAId,
@@ -582,5 +585,133 @@ describe('Phase 5: Monthly Donations, Subscriptions, Due Generation & Credit Led
     }).lean();
     expect(janDue?.status).toBe(MonthlyDueStatus.UNPAID);
     expect(janDue?.remainingBalancePaisa).toBe(50000);
+  });
+
+  it('Audit 1 & 4: rejects idempotency key reuse with different payload (409), handles concurrent duplicates, and safely allocates concurrent payments', async () => {
+    await request(app)
+      .post('/api/v1/subscriptions')
+      .set('Authorization', `Bearer ${adminAToken}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        donorId: donorAId,
+        monthlyAmountBdt: 500,
+        startDate: '2026-01-01T09:00:00+06:00',
+      });
+
+    await DueGenerationService.runForOrganization(new Types.ObjectId(orgAId), {
+      upToMonthKey: '2026-02',
+    });
+
+    // Concurrent duplicate requests with identical idempotencyKey + payload
+    const [dup1, dup2] = await Promise.all([
+      request(app)
+        .post('/api/v1/monthly-payments')
+        .set('Authorization', `Bearer ${adminAToken}`)
+        .set('x-organization-id', orgAId)
+        .send({
+          idempotencyKey: 'concurrent-dup-key-001',
+          donorId: donorAId,
+          amountBdt: 500,
+          paymentMethod: PaymentMethod.CASH,
+        }),
+      request(app)
+        .post('/api/v1/monthly-payments')
+        .set('Authorization', `Bearer ${adminAToken}`)
+        .set('x-organization-id', orgAId)
+        .send({
+          idempotencyKey: 'concurrent-dup-key-001',
+          donorId: donorAId,
+          amountBdt: 500,
+          paymentMethod: PaymentMethod.CASH,
+        }),
+    ]);
+
+    expect([dup1.status, dup2.status].sort()).toEqual([200, 201]);
+    expect(await PaymentModel.countDocuments({ orgId: orgAId })).toBe(1);
+    expect(await ReceiptModel.countDocuments({ orgId: orgAId })).toBe(1);
+
+    // Same idempotencyKey with different payload -> HTTP 409
+    const mismatchRes = await request(app)
+      .post('/api/v1/monthly-payments')
+      .set('Authorization', `Bearer ${adminAToken}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'concurrent-dup-key-001',
+        donorId: donorAId,
+        amountBdt: 999,
+        paymentMethod: PaymentMethod.CASH,
+      });
+    expect(mismatchRes.status).toBe(409);
+
+    // Concurrent distinct payments against same donor's remaining due (2026-02 = 500 BDT)
+    // One covers 2026-02 (500 BDT), the second goes to excess credit (500 BDT) -> no over-allocation, no negative balance
+    const [cp1, cp2] = await Promise.all([
+      request(app)
+        .post('/api/v1/monthly-payments')
+        .set('Authorization', `Bearer ${adminAToken}`)
+        .set('x-organization-id', orgAId)
+        .send({
+          idempotencyKey: 'concurrent-pay-A',
+          donorId: donorAId,
+          amountBdt: 500,
+          paymentMethod: PaymentMethod.BKASH,
+        }),
+      request(app)
+        .post('/api/v1/monthly-payments')
+        .set('Authorization', `Bearer ${adminAToken}`)
+        .set('x-organization-id', orgAId)
+        .send({
+          idempotencyKey: 'concurrent-pay-B',
+          donorId: donorAId,
+          amountBdt: 500,
+          paymentMethod: PaymentMethod.NAGAD,
+        }),
+    ]);
+    expect(cp1.status).toBe(201);
+    expect(cp2.status).toBe(201);
+
+    const febDue = await MonthlyDueModel.findOne({
+      orgId: orgAId,
+      monthKey: '2026-02',
+    }).lean();
+    expect(febDue?.remainingBalancePaisa).toBe(0);
+    expect(febDue?.paidAmountPaisa).toBe(50000);
+
+    // Reconcile cached donor credit balance against immutable ledger
+    const reconRes = await request(app)
+      .get(`/api/v1/monthly-payments/credit/${donorAId}/reconcile`)
+      .set('Authorization', `Bearer ${adminAToken}`)
+      .set('x-organization-id', orgAId);
+    expect(reconRes.status).toBe(200);
+    expect(reconRes.body.data.isReconciled).toBe(true);
+    expect(reconRes.body.data.discrepancyPaisa).toBe(0);
+    expect(reconRes.body.data.cachedBalancePaisa).toBe(50000);
+  });
+
+  it('Audit 5: recovers expired job lock after simulated worker crash', async () => {
+    await request(app)
+      .post('/api/v1/subscriptions')
+      .set('Authorization', `Bearer ${adminAToken}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        donorId: donorAId,
+        monthlyAmountBdt: 500,
+        startDate: '2026-01-01T09:00:00+06:00',
+      });
+
+    // Simulate crashed worker leaving an expired lock
+    await JobLockModel.create({
+      lockKey: `DUE_GENERATION:${orgAId}`,
+      ownerInstanceId: 'crashed-worker-99',
+      lockedAt: new Date(Date.now() - 300_000),
+      expiresAt: new Date(Date.now() - 60_000),
+    });
+
+    const recovered = await DueGenerationService.runForOrganization(
+      new Types.ObjectId(orgAId),
+      { upToMonthKey: '2026-01' }
+    );
+    expect(recovered.acquired).toBe(true);
+    expect(recovered.createdDuesCount).toBe(1);
   });
 });

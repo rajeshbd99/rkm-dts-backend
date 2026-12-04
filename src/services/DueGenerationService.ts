@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import os from 'os';
 import { Types } from 'mongoose';
 import { z } from 'zod';
@@ -31,7 +32,7 @@ type ListDuesQuery = z.infer<typeof listMonthlyDuesQuerySchema>;
 const DEFAULT_LOCK_TTL_MS = 120_000;
 
 function getInstanceId(): string {
-  return `${os.hostname()}-${process.pid}`;
+  return `${os.hostname()}-${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
 export async function resolveEffectiveAmountPaisa(

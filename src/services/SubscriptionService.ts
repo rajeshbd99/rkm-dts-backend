@@ -120,23 +120,24 @@ export class SubscriptionService {
           { session }
         );
 
-        createdSub = sub.toObject();
-      });
+        await AuditLogService.record({
+          orgId,
+          actorUid,
+          actorRole,
+          action: 'SUBSCRIPTION_CREATED',
+          entityType: 'Subscription',
+          entityId: String(sub._id),
+          afterSnapshot: {
+            subscriptionCode,
+            donorId: String(donor._id),
+            monthlyAmountPaisa,
+            firstEligibleMonthKey,
+          },
+          correlationId,
+          session,
+        });
 
-      await AuditLogService.record({
-        orgId,
-        actorUid,
-        actorRole,
-        action: 'SUBSCRIPTION_CREATED',
-        entityType: 'Subscription',
-        entityId: String((createdSub as { _id: unknown })._id),
-        afterSnapshot: {
-          subscriptionCode,
-          donorId: String(donor._id),
-          monthlyAmountPaisa,
-          firstEligibleMonthKey,
-        },
-        correlationId,
+        createdSub = sub.toObject();
       });
 
       return createdSub;
