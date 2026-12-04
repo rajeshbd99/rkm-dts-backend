@@ -35,6 +35,7 @@ import { SubscriptionModel } from '../src/models/Subscription.model';
 import { UserModel } from '../src/models/User.model';
 import { DueGenerationService } from '../src/services/DueGenerationService';
 import { NotificationService } from '../src/services/NotificationService';
+import { SettlementService } from '../src/services/SettlementService';
 
 describe('Phase 7: Reports, Dashboards, Notifications, WhatsApp & Settlements', () => {
   let replSet: MongoMemoryReplSet;
@@ -43,9 +44,11 @@ describe('Phase 7: Reports, Dashboards, Notifications, WhatsApp & Settlements', 
   let devToken: string;
   let adminToken: string;
   let modToken: string;
+  let modId: string;
   let accToken: string;
   let adminBToken: string;
   let orgAId: string;
+  let orgBId: string;
   let donorConsentId: string;
   let donorNoConsentId: string;
   let headAId: string;
@@ -145,6 +148,8 @@ describe('Phase 7: Reports, Dashboards, Notifications, WhatsApp & Settlements', 
       },
     ]);
     orgAId = String(orgA._id);
+    orgBId = String(orgB._id);
+    modId = String(mod._id);
 
     await OrganizationMembershipModel.create([
       {
@@ -492,5 +497,144 @@ describe('Phase 7: Reports, Dashboards, Notifications, WhatsApp & Settlements', 
     expect(pdfRes.status).toBe(200);
     expect(pdfRes.headers['content-type']).toContain('application/pdf');
     expect(Buffer.from(pdfRes.body).toString('ascii', 0, 5)).toBe('%PDF-');
+
+    // Invalid custom date range (startDate > endDate) -> 400
+    const badRange = await request(app)
+      .get(
+        '/api/v1/reports?reportType=COLLECTIONS&periodType=CUSTOM&startDate=2026-12-10&endDate=2026-12-01'
+      )
+      .set('Authorization', `Bearer ${accToken}`)
+      .set('x-organization-id', orgAId);
+    expect(badRange.status).toBe(400);
+  });
+
+  it('5. Audit: enforces settlement idempotency (200/409), blocks reversal of settled payments (409), rolls back cleanly, and isolates cross-org & notifications', async () => {
+    const now = new Date();
+    const start = new Date(now.getTime() - 86_400_000);
+    const end = new Date(now.getTime() + 86_400_000);
+
+    const payRes = await request(app)
+      .post('/api/v1/occasional-donations')
+      .set('Authorization', `Bearer ${modToken}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'stl-audit-cash-1',
+        donorId: donorConsentId,
+        donationHeadId: headAId,
+        amountBdt: 600,
+        paymentMethod: PaymentMethod.CASH,
+      });
+    const paymentId = payRes.body.data.payment._id as string;
+
+    // Transaction rollback simulation on settlement submit
+    await expect(
+      SettlementService.submit(
+        new Types.ObjectId(orgAId),
+        {
+          idempotencyKey: 'stl-rollback-1',
+          periodStart: start,
+          periodEnd: end,
+          handedOverAmountBdt: 600,
+          receiverName: 'Swami Adhyaksha',
+        },
+        modId,
+        OrgRole.MODERATOR,
+        undefined,
+        true
+      )
+    ).rejects.toThrow('SIMULATED_SETTLEMENT_ROLLBACK');
+
+    expect(await SettlementModel.countDocuments({ orgId: orgAId })).toBe(0);
+    expect(
+      await AuditLogModel.countDocuments({
+        orgId: orgAId,
+        entityType: 'Settlement',
+      })
+    ).toBe(0);
+    expect((await PaymentModel.findById(paymentId).lean())?.settlementId).toBeNull();
+
+    // Valid settlement submit -> replay (200) -> payload mismatch (409)
+    const sub1 = await request(app)
+      .post('/api/v1/settlements')
+      .set('Authorization', `Bearer ${modToken}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'stl-idem-1',
+        periodStart: start.toISOString(),
+        periodEnd: end.toISOString(),
+        handedOverAmountBdt: 600,
+        receiverName: 'Swami Adhyaksha',
+      });
+    expect(sub1.status).toBe(201);
+    const stlId = sub1.body.data.settlement._id as string;
+
+    const subReplay = await request(app)
+      .post('/api/v1/settlements')
+      .set('Authorization', `Bearer ${modToken}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'stl-idem-1',
+        periodStart: start.toISOString(),
+        periodEnd: end.toISOString(),
+        handedOverAmountBdt: 600,
+        receiverName: 'Swami Adhyaksha',
+      });
+    expect(subReplay.status).toBe(200);
+    expect(subReplay.body.data.idempotentReplay).toBe(true);
+
+    const subMismatch = await request(app)
+      .post('/api/v1/settlements')
+      .set('Authorization', `Bearer ${modToken}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'stl-idem-1',
+        periodStart: start.toISOString(),
+        periodEnd: end.toISOString(),
+        handedOverAmountBdt: 500,
+        receiverName: 'Swami Adhyaksha',
+      });
+    expect(subMismatch.status).toBe(409);
+
+    // Cross-org Admin B cannot approve Org A settlement -> 404
+    const crossApp = await request(app)
+      .post(`/api/v1/settlements/${stlId}/approve`)
+      .set('Authorization', `Bearer ${adminBToken}`)
+      .set('x-organization-id', orgBId)
+      .send({ idempotencyKey: 'stl-cross-app', reason: 'Cross org' });
+    expect(crossApp.status).toBe(404);
+
+    // Approve settlement + idempotent replay
+    const app1 = await request(app)
+      .post(`/api/v1/settlements/${stlId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('x-organization-id', orgAId)
+      .send({ idempotencyKey: 'stl-app-idem', reason: 'Cash verified' });
+    expect(app1.status).toBe(200);
+
+    const appReplay = await request(app)
+      .post(`/api/v1/settlements/${stlId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('x-organization-id', orgAId)
+      .send({ idempotencyKey: 'stl-app-idem', reason: 'Cash verified' });
+    expect(appReplay.status).toBe(200);
+    expect(appReplay.body.data.idempotentReplay).toBe(true);
+
+    // Reversal of payment in APPROVED settlement -> blocked with 409 SETTLEMENT_LOCKED
+    const revSettled = await request(app)
+      .post(`/api/v1/financial-controls/reversals/${paymentId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('x-organization-id', orgAId)
+      .send({
+        idempotencyKey: 'rev-settled-pay-1',
+        reason: 'Attempt reverse after settlement',
+      });
+    expect(revSettled.status).toBe(409);
+
+    // Moderator blocked from POST /notifications/run-reminders (403)
+    const modRunRem = await request(app)
+      .post('/api/v1/notifications/run-reminders')
+      .set('Authorization', `Bearer ${modToken}`)
+      .set('x-organization-id', orgAId);
+    expect(modRunRem.status).toBe(403);
   });
 });

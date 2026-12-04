@@ -30,7 +30,8 @@ export class SettlementService {
     input: SubmitSettlementInput,
     actorUid: string,
     actorRole: string,
-    correlationId?: string
+    correlationId?: string,
+    simulatePostClaimFailure = false
   ) {
     if (input.periodStart > input.periodEnd) {
       throw new ValidationError('periodStart must be before or equal to periodEnd');
@@ -188,6 +189,10 @@ export class SettlementService {
               paymentCount: paymentIds.length,
             },
           });
+
+          if (simulatePostClaimFailure) {
+            throw new Error('SIMULATED_SETTLEMENT_ROLLBACK');
+          }
 
           result = {
             settlement: settlementDoc.toObject(),

@@ -5,7 +5,7 @@ import PDFDocument from 'pdfkit';
 import * as XLSX from 'xlsx';
 import { z } from 'zod';
 import { OrgRole } from '../constants/roles';
-import { NotFoundError } from '../errors/AppError';
+import { NotFoundError, ValidationError } from '../errors/AppError';
 import { DonorModel, DonorStatus } from '../models/Donor.model';
 import { MonthlyDueModel } from '../models/MonthlyDue.model';
 import { OrganizationModel } from '../models/Organization.model';
@@ -63,6 +63,9 @@ function resolveDateRange(query: ReportQuery): {
 
   const start = query.startDate ?? new Date(Date.UTC(dhaka.year, 0, 1));
   const end = query.endDate ?? now;
+  if (start > end) {
+    throw new ValidationError('startDate must be before or equal to endDate');
+  }
   return {
     start,
     end,

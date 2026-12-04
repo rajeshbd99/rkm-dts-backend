@@ -19,6 +19,7 @@ import {
 import { PaymentAllocationModel } from '../models/PaymentAllocation.model';
 import { PaymentReversalModel } from '../models/PaymentReversal.model';
 import { ReceiptModel, ReceiptStatus } from '../models/Receipt.model';
+import { SettlementModel, SettlementStatus } from '../models/Settlement.model';
 import { computeRequestHash } from '../utils/idempotency';
 import {
   listReversalsQuerySchema,
@@ -96,6 +97,29 @@ export class ReversalService {
             payment.transactionDate,
             session
           );
+
+          if (payment.settlementId) {
+            const linkedSettlement = await SettlementModel.findOne({
+              _id: payment.settlementId,
+              orgId,
+            })
+              .session(session)
+              .lean()
+              .exec();
+
+            if (linkedSettlement?.status === SettlementStatus.APPROVED) {
+              throw new ConflictError(
+                'Cannot reverse a payment included in an APPROVED cash settlement',
+                'SETTLEMENT_LOCKED'
+              );
+            }
+            if (linkedSettlement?.status === SettlementStatus.PENDING) {
+              throw new ConflictError(
+                'Cannot reverse a payment while it is included in a PENDING settlement; reject the settlement first',
+                'SETTLEMENT_PENDING'
+              );
+            }
+          }
 
           // Reverse monthly allocations if this was a monthly payment
           if (payment.donationType === DonationType.MONTHLY) {
